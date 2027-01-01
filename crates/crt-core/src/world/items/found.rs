@@ -462,6 +462,8 @@ impl<'a> World<'a> {
         let guns = rules.gun_wear;
         let stack_materials = rules.in_wave(crate::world::gates::W_MAPGEN_RULES);
         let seal_solids = rules.in_wave(crate::world::gates::B_SEALED_CANS);
+        let default_mag_count =
+            rules.ranged_enabled() && rules.in_wave(crate::world::gates::ITEMS_DEFAULT_MAG_COUNT);
         let mut placed = Vec::new();
         for found in all {
             let Some(state) = &found.state else {
@@ -511,6 +513,12 @@ impl<'a> World<'a> {
                             for rule in &put.guns {
                                 self.apply_gun_modifier(id, kind, rule, &mut rng)?;
                             }
+                        }
+                        if default_mag_count
+                            && put.gear.charges != Some(0)
+                            && !put.guns.iter().any(|r| r.charges != [-1, -1])
+                        {
+                            self.load_new_magazine(id, id, kind, None);
                         }
                         placed.extend(ids);
                     }
@@ -869,5 +877,106 @@ impl<'a> World<'a> {
             })
             .min()
             .map_or(default, |(_, _, _, kind)| kind)
+    }
+}
+
+#[cfg(test)]
+mod default_mag_tests {
+    use super::*;
+    use crate::{MapSpec, Wave};
+    use serde_json::json;
+    use std::{path::Path, sync::OnceLock};
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+        })
+    }
+
+    fn world_at(wave: Wave) -> World<'static> {
+        let data = data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows": [".....", "....."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w
+    }
+
+    /// Why: ground-spawned magazines with a positive BN `count` (such as garage
+    /// `weldtank` and `tinyweldtank`, `#387`) must spawn filled with their
+    /// default ammo (`oxyacetylene`), while explicit empty overrides and
+    /// pre-gate worlds stay empty.
+    /// Setup: settle `weldtank`, `tinyweldtank`, and explicit-empty variants on
+    /// `Wave::CURRENT` and `Wave::of_release("0.270.0")`.
+    #[test]
+    fn ground_magazines_load_default_count_and_respect_empty_and_wave() {
+        let data = data();
+        let weldgas = data.item_kind("oxyacetylene").unwrap();
+        let at = Point { x: 2, y: 1 };
+
+        let mut cur = world_at(Wave::CURRENT);
+        for (item_id, expected) in [("weldtank", 240u16), ("tinyweldtank", 60u16)] {
+            let kind = data.item_kind(item_id).unwrap();
+            let id = cur.insert_items(kind, 1, Some(at)).unwrap();
+            let found = Found {
+                first: id,
+                count: 1,
+                firearm: None,
+                state: Some(FoundState::plain(42)),
+            };
+            cur.settle_items(vec![found], None, false).unwrap();
+            let load = cur.items.ammo.loads.get(&id).map(|l| (l.ammo, l.rounds));
+            assert_eq!(load, Some((weldgas, expected)), "{item_id}");
+        }
+
+        // Explicit `charges: 0` on the spawned piece must remain empty.
+        let wt = data.item_kind("weldtank").unwrap();
+        let empty_id = cur.insert_items(wt, 1, Some(at)).unwrap();
+        cur.settle_items(
+            vec![Found {
+                first: empty_id,
+                count: 1,
+                firearm: None,
+                state: Some(FoundState::fixed_charges(42, 0)),
+            }],
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(!cur.items.ammo.loads.contains_key(&empty_id));
+
+        // Pre-gate wave (`0.270.0`) preserves empty ground magazines.
+        let mut old = world_at(Wave::of_release("0.270.0").unwrap());
+        let old_id = old.insert_items(wt, 1, Some(at)).unwrap();
+        old.settle_items(
+            vec![Found {
+                first: old_id,
+                count: 1,
+                firearm: None,
+                state: Some(FoundState::plain(42)),
+            }],
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(!old.items.ammo.loads.contains_key(&old_id));
+
+        // Vehicle-cargo helper also populates `weldtank` with 240 rounds.
+        let cargo_id = cur.insert_items(wt, 1, None).unwrap();
+        cur.load_new_magazine(cargo_id, cargo_id, wt, None);
+        assert_eq!(
+            cur.items
+                .ammo
+                .loads
+                .get(&cargo_id)
+                .map(|l| (l.ammo, l.rounds)),
+            Some((weldgas, 240))
+        );
     }
 }
