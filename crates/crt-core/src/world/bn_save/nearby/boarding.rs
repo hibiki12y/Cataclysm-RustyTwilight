@@ -47,13 +47,18 @@ pub(in crate::world) struct Boarding {
 }
 
 impl Boarding {
-    pub(super) fn validate(&self, area: &Nearby, player: Abs) -> Result<()> {
+    pub(super) fn validate(
+        &self,
+        area: &Nearby,
+        player: Abs,
+        wave: Option<crate::Wave>,
+    ) -> Result<()> {
         let vehicle = self
             .vehicle
             .checked_sub(1)
             .and_then(|i| area.fleet.get(i as usize))
             .context("unknown BN boarded vehicle")?
-            .chassis(self.vehicle);
+            .chassis_for(self.vehicle, wave);
         let seat = |i: usize| {
             vehicle
                 .parts

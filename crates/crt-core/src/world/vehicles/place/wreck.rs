@@ -151,8 +151,7 @@ pub(super) fn smash_at(
             }
         } else if 1 + rolls.below(1000) < 1000 {
             let off = v.vehicle.parts[i].offset;
-            let (dx, dy) =
-                super::super::turned([i32::from(off[0]), i32::from(off[1])], v.vehicle.facing);
+            let (dx, dy) = v.vehicle.rotation.to_world(off, v.vehicle.facing);
             let dist = ((f64::from(dx) - cx).powi(2) + (f64::from(dy) - cy).powi(2)).sqrt();
             let factor = (1.0 - dist / radius).clamp(0.0, 1.0);
             let share = factor * (lo + rolls.uniform() * (hi - lo));

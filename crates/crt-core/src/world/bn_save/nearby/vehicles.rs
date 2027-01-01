@@ -536,11 +536,17 @@ impl Parked {
             cargo_parts,
             cooling_parts,
             zone: world.active_zone().to_owned(),
-            ..self.chassis(id)
+            ..self.chassis_for(id, world.wave())
         })
     }
+    /// A fresh import reads BN's original squares using the current wave.
     pub(super) fn chassis(&self, id: u32) -> Vehicle {
+        self.chassis_for(id, Some(crate::Wave::CURRENT))
+    }
+    /// A checkpoint may contain an import made under earlier mount rules.
+    pub(super) fn chassis_for(&self, id: u32, wave: Option<crate::Wave>) -> Vehicle {
         Vehicle {
+            rotation: crate::vehicles::MountRotation::of(wave),
             identity: self.identity.clone(),
             parts: self.parts.clone(),
             battery_j: self.battery_j,

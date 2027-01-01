@@ -230,8 +230,10 @@ impl<'a> FootprintCache<'a> {
             return false;
         }
         for i in 0..self.unique_mounts.len() {
-            let [mx, my] = self.unique_mounts[i];
-            let (dx, dy) = super::turned([i32::from(mx), i32::from(my)], facing);
+            let (dx, dy) = self
+                .vehicle
+                .rotation
+                .to_world(self.unique_mounts[i], facing);
             let (Ok(x), Ok(y)) = (
                 u16::try_from(i32::from(origin.x) + dx),
                 u16::try_from(i32::from(origin.y) + dy),

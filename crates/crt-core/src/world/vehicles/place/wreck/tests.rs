@@ -41,11 +41,17 @@ fn draft(parts: &[&str], charge: u64) -> Draft {
 /// `mount_at` must give back the mount of every square, for all eight facings.
 #[test]
 fn mount_at_undoes_position() {
-    for facing in FACINGS {
-        let v = Vehicle::new(0, "x", "valley", Point { x: 20, y: 20 }, facing);
-        for x in -6..=6 {
-            for y in -6..=6 {
-                assert_eq!(v.mount_at(v.position([x, y]).unwrap()), Some([x, y]));
+    for wave in [
+        crate::Wave::of_release("0.277.0"),
+        Some(crate::Wave::CURRENT),
+    ] {
+        for facing in FACINGS {
+            let mut v = Vehicle::new(0, "x", "valley", Point { x: 20, y: 20 }, facing);
+            v.rotation = crate::vehicles::MountRotation::of(wave);
+            for x in -6..=6 {
+                for y in -6..=6 {
+                    assert_eq!(v.mount_at(v.position([x, y]).unwrap()), Some([x, y]));
+                }
             }
         }
     }

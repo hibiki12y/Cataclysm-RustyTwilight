@@ -13,7 +13,7 @@ use crate::mapgen::spawn_rates::RateRule;
 use crate::mapgen::weights::Weighted;
 use crate::mapgen::{GunModifier, Spawn, SpawnKind};
 use crate::random::Random;
-use crate::vehicles::{turned, VehicleCatalog, FACINGS};
+use crate::vehicles::{MountRotation, VehicleCatalog, FACINGS};
 use crate::{Cell, FieldKind, FieldPlacement, Point, TrapPlacement};
 
 const SIDE: i32 = 24;
@@ -512,14 +512,12 @@ fn mount_bounds(
     vehicles: &VehicleCatalog,
     model: &str,
     facing: crate::Direction,
+    rotation: MountRotation,
 ) -> Option<[i32; 4]> {
     let proto = vehicles.prototypes().get(model)?;
     let mut bounds: Option<[i32; 4]> = None;
     for part in &proto.parts {
-        let (dx, dy) = turned(
-            [i32::from(part.offset[0]), i32::from(part.offset[1])],
-            facing,
-        );
+        let (dx, dy) = rotation.to_world(part.offset, facing);
         bounds = Some(match bounds {
             None => [dx, dy, dx, dy],
             Some([x0, y0, x1, y1]) => [x0.min(dx), y0.min(dy), x1.max(dx), y1.max(dy)],
@@ -534,16 +532,14 @@ pub(super) fn hull_squares(
     model: &str,
     origin: Point,
     facing: crate::Direction,
+    rotation: MountRotation,
 ) -> Vec<Point> {
     let Some(proto) = vehicles.prototypes().get(model) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for part in &proto.parts {
-        let (dx, dy) = turned(
-            [i32::from(part.offset[0]), i32::from(part.offset[1])],
-            facing,
-        );
+        let (dx, dy) = rotation.to_world(part.offset, facing);
         if let Some(at) = pt(i32::from(origin.x) + dx, i32::from(origin.y) + dy) {
             if !out.contains(&at) {
                 out.push(at);
@@ -572,6 +568,7 @@ fn crash_origin(center: Point, bounds: [i32; 4], angle: i32) -> Point {
 
 fn crash_builder(site: &mut Site<'_, '_>, group: &str) -> Result<bool> {
     let vehicles = site.vehicles()?;
+    let rotation = MountRotation::of(Some(site.wave));
     let Some(entries) = vehicles.groups().get(group) else {
         return Ok(false);
     };
@@ -588,11 +585,11 @@ fn crash_builder(site: &mut Site<'_, '_>, group: &str) -> Result<bool> {
         let facing = FACINGS[face_idx];
         let angle = (face_idx as i32 * 45) % 360;
         let model = (*choices.pick(&mut site.rng)).to_owned();
-        let Some(bounds) = mount_bounds(vehicles, &model, facing) else {
+        let Some(bounds) = mount_bounds(vehicles, &model, facing, rotation) else {
             continue;
         };
         let origin = crash_origin(center, bounds, angle);
-        let hull = hull_squares(vehicles, &model, origin, facing);
+        let hull = hull_squares(vehicles, &model, origin, facing, rotation);
         if hull.iter().any(|&at| gates.contains(&Some(at))) {
             continue;
         }

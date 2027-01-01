@@ -847,6 +847,96 @@ fn first_arrival_uses_the_seeded_frontier() {
     assert_eq!(fresh.boarded_vehicle().unwrap().id, id);
 }
 
+/// An F-35's forward side frame borders the nose at every diagonal heading.
+/// Check BN vehicle.cpp's rotated mounts on the real hull and reload both rule sets.
+#[test]
+fn diagonal_fighter_frames_stay_beside_the_nose() {
+    use crt_core::{Direction::*, Wave};
+    let old = Wave::of_release("0.277.0").unwrap();
+    for wave in [old, Wave::CURRENT] {
+        let mut initial = plain(p(1, 1), None);
+        initial.enable_wave(wave).unwrap();
+        initial
+            .enable_vehicles(checkout().1, Calendar::default())
+            .unwrap();
+        // BN rotate_to_world at 45, 135, 225 and 315 degrees.
+        for (facing, frame, nose) in [
+            (SouthEast, p(22, 21), p(22, 22)),
+            (SouthWest, p(18, 21), p(18, 22)),
+            (NorthWest, p(18, 19), p(18, 18)),
+            (NorthEast, p(22, 19), p(22, 18)),
+        ] {
+            let mut w = initial.clone();
+            let id = w
+                .spawn_vehicle("plane_f35_lightning", p(20, 20), facing, 80)
+                .unwrap();
+            let restored = resume(initial.clone(), &w);
+            for world in [&w, &restored] {
+                let jet = world.vehicle(id).unwrap();
+                let mut squares = std::collections::HashSet::new();
+                for part in &jet.parts {
+                    let at = jet.position(part.offset).unwrap();
+                    assert_eq!(jet.mount_at(at), Some(part.offset));
+                    assert_eq!(world.vehicle_at(at).unwrap().id, id);
+                    squares.insert(at);
+                }
+                assert_eq!(squares.len(), 42);
+                assert_eq!(jet.mount_at(nose), Some([2, 0]));
+                if wave == old {
+                    assert!(!squares.contains(&frame));
+                    if facing == SouthWest {
+                        assert_eq!(jet.position([1, 1]), Some(p(19, 20)));
+                    }
+                } else {
+                    assert!(
+                        squares.contains(&frame),
+                        "{facing:?} frame missing at {frame:?}"
+                    );
+                    let side = if matches!(facing, SouthWest | NorthEast) {
+                        1
+                    } else {
+                        -1
+                    };
+                    assert_eq!(jet.mount_at(frame), Some([1, side]));
+                }
+            }
+        }
+    }
+}
+
+/// A diagonal RV must reserve its outer front corner and put its side seat on
+/// the same row as the driver. Try the same placement with and without a wall.
+#[test]
+fn diagonal_rv_reserves_its_full_width() {
+    let yard = |wall| {
+        let mut world = plain(p(1, 1), wall);
+        world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        world
+            .enable_vehicles(checkout().1, Calendar::default())
+            .unwrap();
+        world
+    };
+    let corner = p(23, 22);
+    let mut blocked = yard(Some(corner));
+    let err = blocked
+        .spawn_vehicle("rv", p(20, 20), SouthEast, 80)
+        .unwrap_err();
+    assert_eq!(err.to_string(), format!("blocked vehicle mount {corner:?}"));
+    assert_eq!(blocked.vehicles().count(), 0);
+
+    let mut open = yard(None);
+    let id = open.spawn_vehicle("rv", p(20, 20), SouthEast, 80).unwrap();
+    let restored = resume(yard(None), &open);
+    let van = restored.vehicle(id).unwrap();
+    assert!(van.occupies(corner));
+    assert_eq!(van.mount_at(corner), Some([2, -1]));
+    assert_eq!(van.position([0, 2]), Some(p(18, 20)));
+    assert!(restored
+        .mount_part_list(p(18, 20))
+        .iter()
+        .any(|&(_, part)| part == "seat"));
+}
+
 /// A full turn on the eight-direction lattice must never merge distinct
 /// mounts. Exercise the live turn, high-speed braking and local edge stop.
 #[test]

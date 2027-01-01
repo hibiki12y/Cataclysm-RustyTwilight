@@ -16,6 +16,7 @@ use crate::mapgen::spawn::SpawnRolls;
 use crate::mapgen::spawn_rates::{roll_remainder, RateRule};
 use crate::mapgen::{GeneratedMap, Spawn, SpawnKind};
 use crate::random::Random;
+use crate::vehicles::{MountRotation, FACINGS};
 use crate::{Cell, Definition, FieldKind, FieldPlacement, Point, TrapPlacement};
 
 const SIDE: i32 = 24;
@@ -500,6 +501,7 @@ impl<'s, 'm, 'a> Brush<'s, 'm, 'a> {
             return Ok(());
         }
         let vehicles = self.site.vehicles()?;
+        let rotation = MountRotation::of(Some(self.site.wave));
         for entry in taken {
             if let Note::Vehicle(note) = entry.note {
                 let mut rolls = Random(note.seed ^ NOTE_STREAM);
@@ -509,13 +511,15 @@ impl<'s, 'm, 'a> Brush<'s, 'm, 'a> {
                 let Some(model) = vehicles.choose(&note.vehicle, &mut rolls) else {
                     continue;
                 };
-                let facing = match ((note.rotation.rem_euclid(360) + 45) / 90) % 4 {
-                    0 => crate::Direction::East,
-                    1 => crate::Direction::South,
-                    2 => crate::Direction::West,
-                    _ => crate::Direction::North,
+                let angle = note.rotation.rem_euclid(360);
+                let heading = match rotation {
+                    MountRotation::SquareRing => (angle + 45) / 90 * 2,
+                    MountRotation::Shear => (angle + 22) / 45,
                 };
-                for at in super::wrecks::hull_squares(vehicles, model, entry.position, facing) {
+                let facing = FACINGS[heading as usize % 8];
+                for at in
+                    super::wrecks::hull_squares(vehicles, model, entry.position, facing, rotation)
+                {
                     self.set_furn(at, Some("f_wreckage"))?;
                 }
             }
@@ -1183,6 +1187,57 @@ mod tests {
             .spawns
             .iter()
             .any(|s| s.position == rock_at && s.id == "rock"));
+    }
+
+    /// Scorch a diagonal RV on grass. The wreck must keep the angled front
+    /// corner, while a game that used quarter-turn wrecks still faces south.
+    #[test]
+    fn burned_rv_keeps_its_footprint() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec![".".repeat(24); 24], "fill_ter": "t_grass"
+        }))
+        .unwrap();
+        let old = crate::Wave::of_release("0.277.0").unwrap();
+        for wave in [old, crate::Wave::CURRENT] {
+            let mut generated = spec.build_populated(data, 1).unwrap();
+            generated.map.add_annotation(
+                CENTER,
+                Note::Vehicle(VehicleNote {
+                    vehicle: "rv".into(),
+                    source: VehicleSource::Nested,
+                    chance: 100,
+                    rotation: 45,
+                    fuel: -1,
+                    status: -1,
+                    locked: None,
+                    beyond_bounds: false,
+                    round: 0,
+                    nested: true,
+                    extra: false,
+                    seed: 42,
+                    crash: None,
+                }),
+            );
+            let mut site = Site {
+                catalog: data,
+                generated: &mut generated,
+                rng: Random(42),
+                around: Surroundings::default(),
+                wave,
+            };
+            Brush::new(&mut site).burn_vehicles().unwrap();
+            let wreck = |x, y| {
+                generated
+                    .map
+                    .at(Point { x, y })
+                    .unwrap()
+                    .furniture
+                    .is_some_and(|f| f.id == "f_wreckage")
+            };
+            assert_eq!(wreck(15, 14), wave != old);
+            assert_eq!(wreck(12, 6), wave == old);
+        }
     }
 
     /// What: `burned_ground` preserves remaining annotation/spawn order, skips

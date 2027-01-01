@@ -456,6 +456,7 @@ impl World<'_> {
             let id = fleet.len() as u32 + 1;
             let mut v = Vehicle::new(id, prototype, "", source.origin, facing);
             v.zone = source.zone.clone();
+            v.rotation = source.rotation;
             v.identity = identity;
             let mut racks = BTreeSet::new();
             for c in &group {

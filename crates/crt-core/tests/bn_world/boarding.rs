@@ -114,6 +114,46 @@ fn native_boarding_uses_the_true_pivot_and_seat_and_keeps_the_follower() {
     );
 }
 
+/// A nonzero pivot leaves two riders on distinct off-axis mounts at 45°.
+/// Reopen both the native import and a checkpoint with each release's origin.
+#[test]
+fn diagonal_seats_follow_the_imported_pivot() {
+    let mut bike = vehicle();
+    bike["faceDir"] = json!(45);
+    bike["pivot"] = json!([3, 0, 0]);
+    bike["posx"] = json!(6);
+    bike["parts"][5]["mount_dx"] = json!(4);
+    let files = source(bike, true, true);
+    let imported = files.load().unwrap();
+    drop(files);
+    let current = serde_json::to_value(imported).unwrap();
+    let mut old = current.clone();
+    rewind(&mut old, "0.277.0");
+    // The old square-ring rotation put both seats a row farther south.
+    let origin = &mut old["nearby"]["fleet"][0]["origin"]["y"];
+    *origin = json!(origin.as_u64().unwrap() - 1);
+    for source in [current, old] {
+        let save: BnSave = serde_json::from_value(source).unwrap();
+        let world = start(&save);
+        let mut resumed = start(&save);
+        resumed
+            .restore_snapshot(
+                &serde_json::from_value(snapshot(&world)).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        for w in [&world, &resumed] {
+            let v = w.boarded_vehicle().unwrap();
+            assert_eq!(v.mount_at(w.player()), Some([0, 1]));
+            assert_eq!(save.world_position(w.player()), Some([-7, -7, 0]));
+            assert!(w.is_vehicle_passenger(1));
+            let passenger = w.npc(1).unwrap().position;
+            assert_eq!(v.mount_at(passenger), Some([1, 2]));
+            assert_eq!(save.world_position(passenger), Some([-7, -6, 0]));
+        }
+    }
+}
+
 /// A passenger sitting at a working steering wheel cannot move the vehicle
 /// until leaving the seat and explicitly boarding as a driver.
 #[test]
