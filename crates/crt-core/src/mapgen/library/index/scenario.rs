@@ -3,6 +3,7 @@
 //! weighted chunk lists intact for older worlds.
 use super::{nested, Body, CodexTier, Extra, Index};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 /// Only the branches leading to a repaired leaf need a second name.
 fn scenario_chunk(id: &str) -> Option<String> {
@@ -63,20 +64,11 @@ fn codex_chunk(id: &str) -> Option<String> {
 fn redirect_with(
     body: &mut Value,
     map: fn(&str) -> Option<String>,
-    tag_wave28: bool,
-) -> (bool, bool) {
+    mut mark_wave28: impl FnMut(Option<&str>),
+) -> bool {
     let mut redirected = false;
-    let mut wave28 = false;
-    for key in ["place_nested", "nested"] {
-        let nests: Vec<_> = match body.get_mut(key) {
-            Some(Value::Array(rows)) => rows.iter_mut().collect(),
-            Some(Value::Object(symbols)) => symbols.values_mut().collect(),
-            _ => continue,
-        };
-        for chunk in nests
-            .into_iter()
-            .flat_map(|nest| placements(nest, "chunks"))
-        {
+    let mut redirect = |key: Option<&str>, nest: &mut Value| {
+        for chunk in placements(nest, "chunks") {
             let name = if chunk.is_array() {
                 let Some(first) = chunk.get_mut(0) else {
                     continue;
@@ -87,24 +79,53 @@ fn redirect_with(
             };
             if let Some(raw) = name.as_str() {
                 if let Some(id) = map(raw) {
-                    if tag_wave28 {
-                        wave28 |= is_wave28_chunk(raw);
+                    if is_wave28_chunk(raw) {
+                        mark_wave28(key);
                     }
                     *name = Value::String(id);
                     redirected = true;
                 }
             }
         }
+    };
+    for key in ["place_nested", "nested"] {
+        match body.get_mut(key) {
+            Some(Value::Array(rows)) => {
+                for row in rows {
+                    redirect(None, row);
+                }
+            }
+            Some(Value::Object(symbols)) => {
+                for (symbol, row) in symbols {
+                    redirect(Some(symbol), row);
+                }
+            }
+            _ => {}
+        }
     }
-    (redirected, wave28)
+    redirected
 }
 
-pub(in crate::mapgen) fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool) {
-    redirect_with(body, scenario_chunk, true)
+fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool) {
+    let mut wave28 = false;
+    let changed = redirect_with(body, scenario_chunk, |_| wave28 = true);
+    (changed, wave28)
+}
+
+/// A shared palette can supply rooms to just one floor of a building.
+/// Keep the keys of the repaired rooms so other floors retain their maps.
+pub(in crate::mapgen) fn redirect_palette_rooms(body: &mut Value) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    redirect_with(body, scenario_chunk, |key| {
+        if let Some(key) = key {
+            keys.insert(key.to_owned());
+        }
+    });
+    keys
 }
 
 fn redirect_codex_rooms(body: &mut Value) -> bool {
-    redirect_with(body, codex_chunk, false).0
+    redirect_with(body, codex_chunk, |_| {})
 }
 
 /// Move the blows of `set` to the key that only a repaired chunk may have.
