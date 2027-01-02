@@ -132,6 +132,12 @@ impl World<'_> {
                         .timers
                         .emits
                         .insert(emit_id.clone(), now.saturating_add(period));
+                    if emit_id == "emit_shock_cloud"
+                        && self.in_wave(gates::COMBAT_EMP_ELECTRIC_FIELD)
+                        && self.zombies[index].has_state(crate::MonsterCondition::Emp, now)
+                    {
+                        continue;
+                    }
                     due.push((pos, emit_id));
                 }
             }

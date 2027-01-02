@@ -71,6 +71,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("blind", gates::COMBAT_CONDITIONS),
     ("deaf", gates::COMBAT_CONDITIONS),
     ("corroding", gates::COMBAT_CONDITIONS),
+    ("emp", gates::COMBAT_EMP_ELECTRIC_FIELD),
     ("contacts", gates::SM_SENSES),
     ("venom_dmg", gates::COMBAT_CONTACT_ATTACKS),
     ("venom_weaken", gates::COMBAT_CONTACT_ATTACKS),
@@ -482,7 +483,7 @@ impl Catalog {
     /// and the warning that it has no behaviour.
     pub(crate) fn imported_effect_rule(&self, id: &str) -> Option<&ModifierRule> {
         self.effect_rule(id)
-            .filter(|_| id != FERAL_LUCIDITY && !id.ends_with("_emote"))
+            .filter(|_| id != FERAL_LUCIDITY && id != "emp" && !id.ends_with("_emote"))
     }
 
     /// The penalties of sleep debt.

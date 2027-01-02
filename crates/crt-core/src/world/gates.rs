@@ -165,6 +165,7 @@ pub const COMBAT_DEPLOYERS: u16 = 3; // C09
 pub const COMBAT_DISABLING_AMMO: u16 = 3; // C21
 pub const COMBAT_EDGE_MELEE: u16 = 3; // Scenario borders
 pub const COMBAT_EDGE_REACH: u16 = 53; // reach.rs, edges.rs: cross-border reach weapon attacks (#234)
+pub const COMBAT_EMP_ELECTRIC_FIELD: u16 = OPEN; // #629 EMP blasts disable and damage ELECTRIC_FIELD monsters
 pub const COMBAT_EMP_MACHINES: u16 = 3; // C02
 pub const COMBAT_FIRE_TWOHAND_ARMS: u16 = OPEN; // #663 require two working arms to fire FIRE_TWOHAND weapons
 pub const COMBAT_FLAMING_WEAPONS: u16 = 3; // C15

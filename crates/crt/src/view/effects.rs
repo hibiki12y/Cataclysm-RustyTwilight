@@ -71,6 +71,7 @@ const NAMES: &[Names] = &[
             ("꽐라", "Dead Drunk"),
         ],
     ),
+    ("emp", &[("방전", "Discharge")]),
     ("fearparalyze", &[("공포상태", "Feared")]),
     ("feral_killed_recently", &[("심신 통제", "Lucidity")]),
     (
