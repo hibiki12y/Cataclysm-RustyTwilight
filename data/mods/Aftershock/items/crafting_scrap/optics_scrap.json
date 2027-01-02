@@ -1,0 +1,42 @@
+[
+  {
+    "type": "GENERIC",
+    "id": "afs_optics_1",
+    "copy-from": "afs_scrap_1",
+    "name": { "str": "salvaged optical prism" },
+    "description": "A chipped industrial prism and coated lens assembly salvaged from commercial optical hardware.",
+    "looks_like": "lens"
+  },
+  {
+    "type": "GENERIC",
+    "id": "afs_optics_2",
+    "copy-from": "afs_scrap_2",
+    "name": { "str_sp": "laser optics" },
+    "description": "Precision-ground lenses and dielectric mirrors engineered to collimate high-energy laser beams.",
+    "looks_like": "lens"
+  },
+  {
+    "type": "GENERIC",
+    "id": "afs_optics_3",
+    "copy-from": "afs_scrap_3",
+    "name": { "str_sp": "phased array optics" },
+    "description": "An intricate lattice of electronically steered micro-emitters capable of shaping and focusing coherent light without moving parts.",
+    "looks_like": "lens"
+  },
+  {
+    "type": "GENERIC",
+    "id": "afs_optics_4",
+    "copy-from": "afs_scrap_4",
+    "name": { "str_sp": "nano-optics" },
+    "description": "Sub-wavelength metamaterial waveguides etched at the nanometer scale, bending photons past the classical diffraction limit.",
+    "looks_like": "lens"
+  },
+  {
+    "type": "GENERIC",
+    "id": "afs_optics_5",
+    "copy-from": "afs_scrap_5",
+    "name": { "str_sp": "tachyon optics" },
+    "description": "A crystalline refractive lattice suspended in an exotic field; light appears to exit the far side slightly before it arrives.",
+    "looks_like": "lens"
+  }
+]

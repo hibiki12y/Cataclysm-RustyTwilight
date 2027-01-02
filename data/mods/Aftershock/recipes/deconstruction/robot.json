@@ -19,7 +19,12 @@
       [ [ "xray_laser_barrel", 3 ] ],
       [ [ "power_supply", 1 ] ],
       [ [ "robot_controls", 1 ] ],
-      [ [ "turret_chassis", 1 ] ]
+      [ [ "turret_chassis", 1 ] ],
+      [ [ "afs_optics_3", 2 ] ],
+      [ [ "afs_optics_4", 1 ] ],
+      [ [ "afs_energy_storage_3", 2 ] ],
+      [ [ "afs_circuitry_3", 2 ] ],
+      [ [ "afs_material_3", 2 ] ]
     ]
   },
   {
@@ -37,7 +42,10 @@
       [ [ "afs_energy_storage_3", 2 ] ],
       [ [ "afs_energy_storage_4", 1 ] ],
       [ [ "afs_material_1", 12 ] ],
-      [ [ "afs_material_2", 4 ] ]
+      [ [ "afs_material_2", 4 ] ],
+      [ [ "afs_optics_1", 2 ] ],
+      [ [ "afs_magnet_1", 2 ] ],
+      [ [ "afs_cloth_1", 1 ] ]
     ]
   },
   {
@@ -60,7 +68,12 @@
       [ [ "targeting_module", 1 ] ],
       [ [ "gun_module", 1 ] ],
       [ [ "pathfinding_module", 1 ] ],
-      [ [ "identification_module", 1 ] ]
+      [ [ "identification_module", 1 ] ],
+      [ [ "afs_material_3", 2 ] ],
+      [ [ "afs_magnet_2", 2 ] ],
+      [ [ "afs_optics_2", 2 ] ],
+      [ [ "afs_cloth_2", 1 ] ],
+      [ [ "afs_energy_storage_2", 2 ] ]
     ]
   },
   {
@@ -76,7 +89,14 @@
       [ [ "power_supply", 4 ] ],
       [ [ "solar_cell", 2 ] ],
       [ [ "targeting_module", 1 ] ],
-      [ [ "spidery_legs_big", 1 ] ]
+      [ [ "spidery_legs_big", 1 ] ],
+      [ [ "afs_circuitry_3", 2 ] ],
+      [ [ "afs_circuitry_4", 1 ] ],
+      [ [ "afs_energy_storage_3", 2 ] ],
+      [ [ "afs_energy_storage_4", 1 ] ],
+      [ [ "afs_material_3", 2 ] ],
+      [ [ "afs_material_4", 1 ] ],
+      [ [ "afs_neural_io_3", 1 ] ]
     ]
   },
   {
@@ -95,7 +115,8 @@
   {
     "result": "broken_hazmatbot",
     "type": "uncraft",
-    "copy-from": "broken_utilibot"
+    "copy-from": "broken_utilibot",
+    "components": [ [ [ "afs_cloth_2", 2 ] ], [ [ "afs_cloth_3", 1 ] ] ]
   },
   {
     "result": "broken_utilibot_butler",
@@ -107,7 +128,15 @@
     "result": "broken_medibot",
     "type": "uncraft",
     "copy-from": "broken_utilibot",
-    "difficulty": 5
+    "difficulty": 5,
+    "components": [
+      [ [ "afs_biomaterial_1", 2 ] ],
+      [ [ "afs_biomaterial_2", 2 ] ],
+      [ [ "afs_biomaterial_3", 1 ] ],
+      [ [ "afs_neural_io_1", 2 ] ],
+      [ [ "afs_neural_io_2", 1 ] ],
+      [ [ "afs_neural_io_3", 1 ] ]
+    ]
   },
   {
     "result": "broken_utilibot_const",
@@ -140,7 +169,8 @@
       [ [ "afs_circuitry_3", 1 ] ],
       [ [ "afs_energy_storage_3", 1 ] ],
       [ [ "afs_material_1", 4 ] ],
-      [ [ "afs_material_2", 2 ] ]
+      [ [ "afs_material_2", 2 ] ],
+      [ [ "afs_magnet_2", 1 ] ]
     ]
   },
   {
@@ -153,7 +183,8 @@
       [ [ "afs_circuitry_3", 1 ] ],
       [ [ "afs_energy_storage_3", 1 ] ],
       [ [ "afs_material_1", 4 ] ],
-      [ [ "afs_material_2", 2 ] ]
+      [ [ "afs_material_2", 2 ] ],
+      [ [ "afs_optics_2", 1 ] ]
     ]
   },
   {
@@ -215,22 +246,26 @@
   {
     "result": "broken_advbot_laser",
     "type": "uncraft",
-    "copy-from": "broken_advbot_disarmed"
+    "copy-from": "broken_advbot_disarmed",
+    "components": [ [ [ "afs_optics_3", 2 ] ], [ [ "afs_optics_4", 1 ] ] ]
   },
   {
     "result": "broken_advbot_plasma",
     "type": "uncraft",
-    "copy-from": "broken_advbot_disarmed"
+    "copy-from": "broken_advbot_disarmed",
+    "components": [ [ [ "afs_magnet_3", 2 ] ], [ [ "afs_magnet_4", 1 ] ], [ [ "afs_energy_storage_4", 1 ] ] ]
   },
   {
     "result": "broken_advbot_rail",
     "type": "uncraft",
-    "copy-from": "broken_advbot_disarmed"
+    "copy-from": "broken_advbot_disarmed",
+    "components": [ [ [ "afs_magnet_2", 2 ] ], [ [ "afs_magnet_3", 2 ] ], [ [ "afs_magnet_4", 1 ] ] ]
   },
   {
     "result": "broken_advbot_emp",
     "type": "uncraft",
-    "copy-from": "broken_advbot_disarmed"
+    "copy-from": "broken_advbot_disarmed",
+    "components": [ [ [ "afs_magnet_2", 2 ] ], [ [ "afs_energy_storage_4", 1 ] ], [ [ "afs_circuitry_4", 1 ] ] ]
   },
   {
     "result": "broken_eyebot_heater",
@@ -253,7 +288,28 @@
       [ [ "quad_rotors", 1 ] ],
       [ [ "lens", 1 ] ],
       [ [ "omnicamera", 1 ] ],
-      [ [ "sheet_metal_small", 24 ] ]
+      [ [ "sheet_metal_small", 24 ] ],
+      [ [ "afs_optics_1", 1 ] ],
+      [ [ "afs_energy_storage_1", 1 ] ],
+      [ [ "afs_circuitry_1", 1 ] ]
+    ]
+  },
+  {
+    "result": "broken_light_hack",
+    "type": "uncraft",
+    "skill_used": "electronics",
+    "difficulty": 2,
+    "time": "15 m",
+    "using": [ [ "soldering_standard", 3 ] ],
+    "qualities": [ { "id": "SCREW", "level": 1 } ],
+    "components": [
+      [ [ "ai_module_basic", 1 ] ],
+      [ [ "small_storage_battery", 1 ] ],
+      [ [ "quad_rotors", 1 ] ],
+      [ [ "scrap", 1 ] ],
+      [ [ "afs_circuitry_1", 2 ] ],
+      [ [ "afs_energy_storage_1", 1 ] ],
+      [ [ "afs_optics_1", 1 ] ]
     ]
   },
   {
@@ -272,7 +328,10 @@
       [ [ "acidic_bore", 60 ] ],
       [ [ "humming_heart", 1 ] ],
       [ [ "sensory_cluster", 1 ] ],
-      [ [ "bioweapon_chassis", 1 ] ]
+      [ [ "bioweapon_chassis", 1 ] ],
+      [ [ "afs_biomaterial_4", 2 ] ],
+      [ [ "afs_biomaterial_5", 1 ] ],
+      [ [ "afs_neural_io_4", 1 ] ]
     ]
   }
 ]

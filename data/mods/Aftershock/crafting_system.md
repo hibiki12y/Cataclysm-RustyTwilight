@@ -7,18 +7,18 @@ As one of its main  goals, Aftershock allows the crafting of miscellaneous, high
 
 ### Current Scrap Categories
 
-The following table lists the currently planned/implemented scrap categories and their tiers. 
+The following table lists the implemented scrap categories and their tiers.
 
-|     Category      |     Tier 1           |    Tier 2                |     Tier 3                 |     Tier 4                |     Tier 5                           |
-| ----------------- | -------------------- | ------------------------ | -------------------------- | ------------------------- | ------------------------------------ |
-| `Circuitry`       | scrap photonics      | photonic circuitry       | photonic computation core  | hypergeometric photonics  | acausal logic permutator             |
-| `Energy Storage`  | Nanowire battery     | ultracapacitor           | Ultracapacitor array       | Superconductive Coil      | zero-point energy extractor          |
-| `Material`        | Composite Superalloy | vacuum cast Carbide      | Nanoprinted Alloys         | crystal forged neutrite   | phase-uneven matter                  |
-| `Cloth`           | E-textile            | monofilament silk        | graphene weave             | woven metamaterial        |                                      |
-| `Magnet`          | Emag                 | cryo electromagnet       | super conductive emag      | ferrofluid dynamo         |                                      |
-| `Optics  `        |                      | Laser Optics             | Phased Array Optics        | Nano-optics               |                                      |
-| `Neural I/O`      | peripheral electrode | neural electrode         | Brain implant prod         | Synthetic Neural Tissue   | neurosynaptic interface matrix       |
-| `Biomaterial`     | monomeric slurry     | micellular growth medium | artificial muscle fibers   | self healing polymers     | autologous totipotent tissue culture |
+| Category         | Tier 1                 | Tier 2                   | Tier 3                    | Tier 4                   | Tier 5                               |
+| ---------------- | ---------------------- | ------------------------ | ------------------------- | ------------------------ | ------------------------------------ |
+| `Circuitry`      | scrap photonics        | photonic circuitry       | photonic computation core | hypergeometric photonics | acausal logic permutator             |
+| `Energy Storage` | nanowire battery       | ultracapacitor           | ultracapacitor array      | superconductive coil     | zero-point energy extractor          |
+| `Material`       | composite alloy        | vacuum cast carbide      | nanoprinted alloy         | crystal forged neutrite  | phase uneven matter                  |
+| `Cloth`          | e-textile swatch       | monofilament silk swatch | graphene weave sheet      | woven metamaterial sheet |                                      |
+| `Magnet`         | high quality electromagnet | cryo electromagnet   | super conductive electromagnet | ferrofluid dynamo   |                                      |
+| `Optics`         | salvaged optical prism | laser optics             | phased array optics       | nano-optics              | tachyon optics                       |
+| `Neural I/O`     | peripheral electrode   | neural electrode         | brain implant prod        | artificial neural tissue | neurosynaptic interface matrix       |
+| `Biomaterial`    | monomeric slurry       | micellular growth medium | artificial muscle fibers  | self healing polymers    | autologous totipotent tissue culture |
 
 Note that more categories can be added, and that it inst necessary for a category to encompass the five tiers, although its better if they do.
 

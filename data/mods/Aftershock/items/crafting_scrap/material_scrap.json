@@ -18,7 +18,7 @@
   {
     "type": "GENERIC",
     "id": "afs_material_3",
-    "copy-from": "afs_scrap_1",
+    "copy-from": "afs_scrap_3",
     "name": { "str": "nanoprinted alloy" },
     "description": "A meta material fabricated by precisely layering different elements at an atomic scale.",
     "looks_like": "scrap"

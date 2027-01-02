@@ -11,5 +11,143 @@
     "reversible": true,
     "using": [ [ "sewing_standard", 14 ] ],
     "components": [ [ [ "afs_scrap_titanium", 8 ] ], [ [ "rag", 6 ] ] ]
+  },
+  {
+    "result": "afs_etextile_undershirt",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_TORSO",
+    "skill_used": "tailor",
+    "skills_required": [ "electronics", 1 ],
+    "difficulty": 2,
+    "time": "35 m",
+    "autolearn": true,
+    "reversible": true,
+    "using": [ [ "sewing_standard", 20 ] ],
+    "components": [ [ [ "afs_cloth_1", 3 ] ], [ [ "afs_circuitry_1", 1 ] ] ]
+  },
+  {
+    "result": "afs_monofilament_gloves",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_HANDS",
+    "skill_used": "tailor",
+    "skills_required": [ "fabrication", 2 ],
+    "difficulty": 4,
+    "time": "45 m",
+    "autolearn": true,
+    "book_learn": [ [ "textbook_tailor", 4 ], [ "tailor_portfolio", 4 ] ],
+    "reversible": true,
+    "using": [ [ "sewing_standard", 25 ] ],
+    "components": [ [ [ "afs_cloth_2", 2 ] ], [ [ "afs_cloth_1", 2 ] ], [ [ "afs_material_1", 1 ] ] ]
+  },
+  {
+    "result": "afs_graphene_duster",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_TORSO",
+    "skill_used": "tailor",
+    "skills_required": [ "fabrication", 4 ],
+    "difficulty": 6,
+    "time": "2 h 30 m",
+    "book_learn": [ [ "textbook_tailor", 6 ], [ "recipe_lab_elec", 6 ] ],
+    "reversible": true,
+    "using": [ [ "sewing_standard", 40 ] ],
+    "components": [ [ [ "afs_cloth_3", 4 ] ], [ [ "afs_cloth_2", 2 ] ], [ [ "afs_material_2", 2 ] ] ]
+  },
+  {
+    "result": "afs_cryopod_bodyglove",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_SUIT",
+    "skill_used": "tailor",
+    "skills_required": [ [ "electronics", 6 ], [ "fabrication", 5 ] ],
+    "difficulty": 7,
+    "time": "3 h",
+    "book_learn": [ [ "recipe_lab_elec", 7 ], [ "textbook_atomic", 6 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 } ],
+    "using": [ [ "sewing_standard", 40 ], [ "soldering_standard", 20 ] ],
+    "components": [
+      [ [ "afs_cloth_3", 4 ] ],
+      [ [ "afs_biomaterial_3", 2 ] ],
+      [ [ "afs_circuitry_3", 2 ] ],
+      [ [ "afs_energy_storage_3", 2 ] ]
+    ]
+  },
+  {
+    "result": "afs_metamaterial_cloak",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_TORSO",
+    "skill_used": "tailor",
+    "skills_required": [ [ "electronics", 7 ], [ "fabrication", 6 ] ],
+    "difficulty": 8,
+    "time": "4 h",
+    "book_learn": [ [ "recipe_lab_elec", 8 ], [ "textbook_atomic", 7 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 } ],
+    "using": [ [ "sewing_standard", 50 ], [ "soldering_standard", 25 ] ],
+    "components": [ [ [ "afs_cloth_4", 4 ] ], [ [ "afs_cloth_3", 2 ] ], [ [ "afs_optics_4", 2 ] ], [ [ "afs_circuitry_4", 1 ] ] ]
+  },
+  {
+    "result": "q_solarpack",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_STORAGE",
+    "skill_used": "electronics",
+    "skills_required": [ [ "fabrication", 6 ], [ "tailor", 4 ] ],
+    "difficulty": 7,
+    "time": "2 h 30 m",
+    "book_learn": [ [ "textbook_atomic", 7 ], [ "recipe_lab_elec", 7 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 }, { "id": "WRENCH", "level": 1 } ],
+    "using": [ [ "soldering_standard", 30 ], [ "sewing_standard", 20 ] ],
+    "components": [
+      [ [ "solar_panel_v3", 1 ] ],
+      [ [ "afs_optics_3", 2 ] ],
+      [ [ "afs_energy_storage_4", 2 ] ],
+      [ [ "afs_material_3", 3 ] ],
+      [ [ "afs_cloth_3", 2 ] ]
+    ]
+  },
+  {
+    "result": "afs_holo_cloak_mk2",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_TORSO",
+    "skill_used": "electronics",
+    "skills_required": [ [ "tailor", 7 ], [ "fabrication", 7 ] ],
+    "difficulty": 9,
+    "time": "5 h",
+    "book_learn": [ [ "recipe_lab_elec", 9 ], [ "textbook_atomic", 9 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 }, { "id": "BIONIC_ASSEMBLY", "level": 1 } ],
+    "using": [ [ "soldering_standard", 30 ], [ "sewing_standard", 30 ] ],
+    "components": [
+      [ [ "afs_sentinel_cloak", 1 ], [ "afs_metamaterial_cloak", 1 ] ],
+      [ [ "afs_cloth_4", 2 ] ],
+      [ [ "afs_optics_5", 2 ] ],
+      [ [ "afs_energy_storage_5", 1 ] ],
+      [ [ "afs_circuitry_5", 1 ] ],
+      [ [ "afs_material_5", 1 ] ]
+    ]
+  },
+  {
+    "result": "afs_bag_of_holding",
+    "type": "recipe",
+    "category": "CC_ARMOR",
+    "subcategory": "CSC_ARMOR_STORAGE",
+    "skill_used": "electronics",
+    "skills_required": [ [ "fabrication", 8 ], [ "tailor", 6 ] ],
+    "difficulty": 10,
+    "time": "6 h",
+    "book_learn": [ [ "textbook_atomic", 10 ], [ "recipe_lab_elec", 10 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 }, { "id": "BIONIC_ASSEMBLY", "level": 2 } ],
+    "using": [ [ "soldering_standard", 40 ], [ "sewing_standard", 30 ] ],
+    "components": [
+      [ [ "afs_cloth_4", 3 ] ],
+      [ [ "afs_material_5", 2 ] ],
+      [ [ "afs_energy_storage_5", 1 ] ],
+      [ [ "afs_circuitry_5", 1 ] ],
+      [ [ "afs_neural_io_4", 1 ] ],
+      [ [ "afs_magnet_4", 1 ] ]
+    ]
   }
 ]

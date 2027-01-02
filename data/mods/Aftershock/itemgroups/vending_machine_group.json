@@ -24,5 +24,26 @@
       [ "afs_caffex", 50 ],
       [ "afs_loop_fruit", 50 ]
     ]
+  },
+  {
+    "type": "item_group",
+    "subtype": "collection",
+    "id": "vending_food",
+    "entries": [ { "group": "afs_vending_false_meals", "prob": 25 } ]
+  },
+  {
+    "type": "item_group",
+    "id": "vending_food_items",
+    "items": [ { "group": "afs_vending_false_meal_items", "prob": 120 } ]
+  },
+  {
+    "type": "item_group",
+    "id": "lab_dorm",
+    "items": [ { "group": "afs_vending_false_meal_items", "prob": 15 } ]
+  },
+  {
+    "type": "item_group",
+    "id": "office_mess",
+    "items": [ { "group": "afs_vending_false_meal_items", "prob": 20 } ]
   }
 ]

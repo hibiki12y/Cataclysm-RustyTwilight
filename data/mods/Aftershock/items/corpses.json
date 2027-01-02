@@ -186,6 +186,14 @@
   },
   {
     "type": "GENERIC",
+    "id": "broken_light_hack",
+    "copy-from": "broken_manhack",
+    "color": "yellow",
+    "name": { "str": "broken floating lantern" },
+    "description": "A broken floating lantern, its LEDs dark and rotors bent.  Could be stripped down for parts or repaired."
+  },
+  {
+    "type": "GENERIC",
     "id": "broken_defbot_shot",
     "copy-from": "broken_defbot_disarmed",
     "color": "light_gray",
@@ -233,7 +241,7 @@
     "copy-from": "broken_advbot_disarmed",
     "color": "magenta",
     "name": "broken advanced robot",
-    "description": "A broken advanced robot.  This one is armed with an integrated laser-emitter.  Could be stripped for parts."
+    "description": "A broken advanced robot.  This one is armed with an integrated railgun.  Could be stripped for parts."
   },
   {
     "type": "GENERIC",

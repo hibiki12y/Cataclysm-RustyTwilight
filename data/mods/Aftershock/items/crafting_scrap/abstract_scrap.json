@@ -27,7 +27,7 @@
     "abstract": "afs_scrap_3",
     "name": { "str": "ur-scrap" },
     "copy-from": "afs_scrap_1",
-    "price": "50 USD",
+    "price": "200 USD",
     "price_postapoc": "500 USD"
   },
   {
