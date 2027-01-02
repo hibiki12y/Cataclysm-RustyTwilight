@@ -515,6 +515,7 @@ pub const VEH_SHOVE: u16 = 3; // V08, V13
 pub const VEH_TOW: u16 = 3; // V04
 pub const VEH_TRACKING: u16 = OPEN; // #247 remember the vehicle on the overmap
 pub const VEH_TURRET_AUTO: u16 = 3; // V03
+pub const VEH_TURRET_AUTO_ATTITUDE: u16 = OPEN; // #617 auto turrets use World::monster_attitude (NETHER_ATTENTION)
 pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WATER_START: u16 = 28; // starting.rs: require is_in_water for water spawns
