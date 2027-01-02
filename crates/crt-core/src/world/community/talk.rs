@@ -942,8 +942,10 @@ impl<'w, 'd> Scene<'w, 'd> {
             "topic_item" => item(self.item),
             "topic_item_price" => price(false),
             "topic_item_your_total_price" => price(true),
-            // No trader of CRT fills up the stock.
-            "interval" => said("a long while"),
+            "interval" => match w.restock_in(self.npc.id) {
+                Some(moves) => own(&restock_interval(moves)),
+                None => said("a long while"),
+            },
             _ => own("????"),
         }
     }
@@ -2024,5 +2026,38 @@ impl<'d> World<'d> {
             .unwrap_or_else(|| at(0).div_euclid(DAY) * DAY);
         let passed = at(self.elapsed_moves).saturating_sub(start);
         Some(u64::try_from(passed / DAY).unwrap_or(0))
+    }
+}
+
+/// Remaining restock time in the two largest units that matter, matching the
+/// Buy screen readout (`next_delivery`).
+fn restock_interval(moves: u64) -> String {
+    let minute = u64::from(crate::MOVES_PER_TURN) * 60;
+    let hour = 60 * minute;
+    let (days, hours) = (moves / (24 * hour), moves / hour % 24);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        let minutes = moves / minute % 60;
+        format!("{hours}h {minutes}m")
+    } else {
+        let minutes = moves.div_ceil(minute).max(1);
+        format!("{minutes}m")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restock_interval;
+
+    /// Check `restock_interval` matches the Buy screen rounding at day, hour,
+    /// minute, and zero boundaries.
+    #[test]
+    fn restock_interval_matches_buy_screen_units() {
+        assert_eq!(restock_interval(25_920_000), "3d 0h");
+        assert_eq!(restock_interval(25_919_900), "2d 23h");
+        assert_eq!(restock_interval(1_919_900), "5h 19m");
+        assert_eq!(restock_interval(4_900), "1m");
+        assert_eq!(restock_interval(0), "1m");
     }
 }

@@ -744,3 +744,65 @@ fn the_gender_of_the_speaker_chooses_the_korean_line() {
         Language::En.speech_with(data, &str::to_owned, &speech)
     );
 }
+
+/// Merchant restock dialogue substitutes `<interval>` with the live
+/// `restock_in()` duration matching the Buy screen readout, preserves the
+/// `<interval>` template key for `dialogue_ko.tsv`, and falls back to
+/// `"a long while"` when an NPC has no restock timer.
+/// Why: GH-584 reported `talk.rs` hardcoded `"a long while"` even when
+/// `restock_in()` was active.
+/// How: talk to `evac_merchant`, ask about new stock before and after
+/// advancing time by one hour (`2d 23h` -> `2d 22h`) in both EN and
+/// `Tongue::bundled_korean()`.
+#[test]
+fn merchant_restock_dialogue_substitutes_live_interval() {
+    let ask_stock = |game: &mut Session<'static>, id: u32| {
+        let english = list(game, Language::En);
+        let row = english
+            .rows
+            .iter()
+            .find(|r| r.cells[0] == "When will you have new stuff in stock?")
+            .expect("restock reply missing")
+            .id;
+        game.pick("talk", row, '.').unwrap();
+        let view = game.mission.world.conversation(id).unwrap();
+        let ko = list(game, Tongue::bundled_korean())
+            .passage
+            .unwrap()
+            .paragraphs
+            .join("\n");
+        let en = list(game, Language::En)
+            .passage
+            .unwrap()
+            .paragraphs
+            .join("\n");
+        (view.line, en, ko)
+    };
+    let return_to_greeting = |game: &mut Session<'static>| {
+        let english = list(game, Language::En);
+        let row = english
+            .rows
+            .iter()
+            .find(|r| r.cells[0] == "Actually, I wanted to ask…")
+            .expect("return reply missing")
+            .id;
+        game.pick("talk", row, '.').unwrap();
+    };
+
+    let (mut game, id) = talk_with("evac_merchant");
+    assert_eq!(game.mission.world.restock_in(id), Some(25_919_900));
+    for (advance, expected) in [(0, "2d 23h"), (360_000, "2d 22h")] {
+        if advance > 0 {
+            game.mission.world.advance_time(advance).unwrap();
+        }
+        let (raw_en, en, ko) = ask_stock(&mut game, id);
+        assert!(raw_en.contains(expected), "{expected}: {raw_en}");
+        assert!(!raw_en.contains("a long while"), "{raw_en}");
+        assert!(en.contains(expected), "{expected}: {en}");
+        assert!(ko.contains(expected), "{expected}: {ko}");
+        assert!(hangul(&ko), "{ko}");
+        assert!(!ko.contains("<interval>"), "{ko}");
+        assert!(!ko.contains("오랜 시간"), "{ko}");
+        return_to_greeting(&mut game);
+    }
+}
