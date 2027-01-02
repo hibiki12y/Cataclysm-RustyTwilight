@@ -447,6 +447,8 @@ pub struct Monster<'a> {
     mission_pet: Option<Box<community::events::Pet>>,
     /// Regenerated with the profession before restoring actor positions and timers.
     starting_pet: bool,
+    /// Mapgen `"friendly": true` placement (`#726`); rebuilt with the map on reload.
+    pub(in crate::world) mapgen_friendly: bool,
     // Derived from the generated, clearance-only Hub floor on each reload.
     hub_turret: bool,
     // Derived from mission placement and retained when a visitor changes slots.
@@ -524,6 +526,9 @@ impl Monster<'_> {
             mix(&mut h, pet.zone.as_bytes());
             mix(&mut h, pet.name.as_bytes());
             mix(&mut h, pet.kind.as_bytes());
+        }
+        if self.mapgen_friendly {
+            mix(&mut h, b"F");
         }
         mix(
             &mut h,

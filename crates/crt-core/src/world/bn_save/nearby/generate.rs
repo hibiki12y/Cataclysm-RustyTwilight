@@ -579,10 +579,13 @@ impl Nearby {
                 if left == 0 {
                     break;
                 }
-                if !world.zombies.iter().any(|m| m.position == p)
-                    && world.spawn_monster(p, &group.id).is_ok()
-                {
-                    left -= 1;
+                if !world.zombies.iter().any(|m| m.position == p) {
+                    if let Ok(index) = world.spawn_native_monster(p, &group.id, false) {
+                        if group.friendly {
+                            world.zombies[index].mapgen_friendly = true;
+                        }
+                        left -= 1;
+                    }
                 }
             }
         }

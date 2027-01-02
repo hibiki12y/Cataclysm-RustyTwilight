@@ -96,6 +96,7 @@ impl<'a> Monster<'a> {
             hallucination: None,
             mission_pet: None,
             starting_pet: false,
+            mapgen_friendly: false,
             hub_turret: false,
             rescue_dog: false,
             position,
@@ -529,7 +530,7 @@ impl<'a> World<'a> {
                     break;
                 };
                 occupied.insert(position);
-                actors.push((position, def));
+                actors.push((position, def, group.friendly));
             }
         }
         ensure!(
@@ -590,8 +591,11 @@ impl<'a> World<'a> {
                 .place_spawn(item)
                 .with_context(|| format!("placing {} at {:?}", item.id, item.position))?;
         }
-        for (position, def) in actors {
-            world.spawn_defined(position, def, false)?;
+        for (position, def, friendly) in actors {
+            let index = world.spawn_defined(position, def, false)?;
+            if friendly {
+                world.zombies[index].mapgen_friendly = true;
+            }
         }
         // Check total quantities up front. No gameplay action can create
         // another copy of an item in this closed encounter.

@@ -119,6 +119,9 @@ fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool, advanced: bool
     if actor.starting_pet {
         hash.record(&"starting_pet")?;
     }
+    if actor.mapgen_friendly {
+        hash.record(&"mapgen_friendly")?;
+    }
     if let Some(pet) = &actor.mission_pet {
         hash.record(pet)?;
     }

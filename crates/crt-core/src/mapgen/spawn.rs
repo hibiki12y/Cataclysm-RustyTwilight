@@ -27,6 +27,9 @@ pub struct Spawn {
     pub id: String,
     pub position: Point,
     pub count: u32,
+    /// Mapgen `"friendly": true` monster placement (`#726`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub friendly: bool,
     /// Damage, charges and packaging, which only later campaigns use.
     #[serde(skip)]
     pub state: Option<Box<FoundState>>,
@@ -41,6 +44,7 @@ impl Spawn {
             id: id.into(),
             position,
             count,
+            friendly: false,
             state: None,
         }
     }
@@ -294,8 +298,6 @@ impl SpawnRule {
         rng: &mut Random,
         out: &mut SpawnRolls,
     ) -> Result<()> {
-        // Do not quietly turn a friendly faction guard into an enemy.
-        ensure!(!self.friendly, "friendly monster placement is unsupported");
         // jmapgen_objects::apply takes the larger of the location and piece rolls.
         // Only explicit coordinates have a location repeat and only items have a piece repeat.
         let repeat = self.repeat.unwrap_or(Range::Fixed(1));
@@ -358,6 +360,7 @@ impl SpawnRule {
                 Box::new(FoundState::new(seed, vec![Layer::Package], rate))
             });
             out.spawns.push(Spawn {
+                friendly: self.friendly && kind == SpawnKind::Monster,
                 state,
                 ..Spawn::new(kind, id, position, u32::from(count))
             });
@@ -556,5 +559,67 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    /// Mapgen `"friendly": true` monster placements propagate their allegiance flag
+    /// so friendly guards and turrets (such as Aftershock's Strange LMOE Shelter)
+    /// spawn on the player's side in `World::from_populated` and nearby generation.
+    #[test]
+    fn friendly_monster_rule_spawns_friendly_monster() {
+        let friendly = sample(
+            json!({"monster":"mon_demo","friendly":true}),
+            SpawnKind::Monster,
+            Some(AT),
+            0,
+        )
+        .unwrap();
+        assert_eq!(friendly.len(), 1);
+        assert!(friendly[0].friendly);
+        let hostile = sample(
+            json!({"monster":"mon_demo"}),
+            SpawnKind::Monster,
+            Some(AT),
+            0,
+        )
+        .unwrap();
+        assert_eq!(hostile.len(), 1);
+        assert!(!hostile[0].friendly);
+        assert!(sample(
+            json!({"item":"wood","friendly":true}),
+            SpawnKind::Item,
+            Some(AT),
+            0,
+        )
+        .is_err());
+
+        let data = Catalog::from_json(
+            r#"[
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"MONSTER","id":"mon_guard","name":"guard","hp":50,"speed":100,"aggression":100,"morale":100,"melee_dice":1,"melee_dice_sides":4}
+            ]"#,
+        )
+        .unwrap();
+        let mut spawn = Spawn::new(SpawnKind::Monster, "mon_guard", Point { x: 1, y: 1 }, 1);
+        spawn.friendly = true;
+        let spec: crate::MapSpec = serde_json::from_value(json!({
+            "rows": ["....", "....", "....", "...."],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let map = spec.build(&data).unwrap();
+        let world = crate::World::from_sector(
+            crate::GeneratedMap {
+                map,
+                spawns: vec![spawn],
+            },
+            42,
+        )
+        .unwrap();
+        assert_eq!(world.monsters().len(), 1);
+        assert!(world.monsters()[0].bn_friendly());
+        assert_eq!(
+            world.monster_attitude(&world.monsters()[0]),
+            crate::MonsterAttitude::Friend
+        );
     }
 }
