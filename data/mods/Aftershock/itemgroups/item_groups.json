@@ -32,12 +32,48 @@
   {
     "id": "chem_lab",
     "type": "item_group",
-    "items": [ [ "panacea", 1 ], [ "afs_calorie_pill", 5 ], [ "afs_sundew", 8 ], [ "recipe_unusual_ammos", 3 ] ]
+    "items": [
+      [ "panacea", 1 ],
+      [ "afs_calorie_pill", 5 ],
+      [ "afs_sundew", 8 ],
+      [ "recipe_unusual_ammos", 3 ],
+      [ "recipe_uplift", 3 ]
+    ]
+  },
+  {
+    "id": "lab_bookshelves",
+    "type": "item_group",
+    "items": [ [ "recipe_uplift", 4 ], [ "recipe_unusual_ammos", 4 ], [ "textbook_atomic", 6 ] ]
+  },
+  {
+    "id": "homebooks",
+    "type": "item_group",
+    "items": [ [ "afs_librarian_book", 1 ] ]
+  },
+  {
+    "id": "novels",
+    "type": "item_group",
+    "items": [ [ "afs_librarian_book", 2 ] ]
   },
   {
     "id": "rare",
     "type": "item_group",
-    "items": [ [ "afs_bag_of_holding", 1 ], [ "laser_pack", 10 ], [ "ftk93", 5 ] ]
+    "items": [
+      [ "afs_calorie_pill", 10 ],
+      [ "afs_sundew", 10 ],
+      [ "afs_bag_of_holding", 1 ],
+      [ "afs_atomic_smartphone", 5 ],
+      [ "laser_pack", 10 ],
+      [ "ftk93", 5 ],
+      [ "atomic_butterchurn", 5 ],
+      [ "afs_librarian_book", 2 ],
+      { "item": "xlswat_armor", "prob": 60 },
+      { "item": "xlballistic_vest_empty", "prob": 65 },
+      { "item": "xlballistic_vest_esapi", "prob": 39 },
+      { "item": "boots_combat", "prob": 70, "custom-flags": [ "resized_large" ] },
+      { "item": "gloves_tactical", "prob": 50, "custom-flags": [ "resized_large" ] },
+      { "item": "tripaw_xlgloves_tactical", "prob": 48 }
+    ]
   },
   {
     "id": "spider",
@@ -71,34 +107,49 @@
     "items": [ [ "afs_bio_missiles", 8 ] ]
   },
   {
+    "id": "kitchen",
+    "type": "item_group",
+    "items": [ [ "afs_atompot", 1 ], [ "atomic_butterchurn", 1 ] ]
+  },
+  {
+    "id": "oven",
+    "type": "item_group",
+    "items": [ [ "afs_atompot", 3 ] ]
+  },
+  {
     "id": "livingroom",
     "type": "item_group",
-    "items": [ [ "atomic_light", 2 ] ]
+    "items": [ [ "afs_atomic_smartphone", 1 ], [ "atomic_light", 2 ] ]
   },
   {
     "id": "bedroom",
     "type": "item_group",
-    "items": [ [ "atomic_light", 2 ] ]
+    "items": [ [ "afs_atomic_smartphone", 1 ], [ "atomic_light", 2 ] ]
   },
   {
     "id": "consumer_electronics",
     "type": "item_group",
-    "items": [ [ "atomic_light", 4 ] ]
+    "items": [ [ "afs_atomic_smartphone", 2 ], [ "afs_bio_precision_solderers", 1 ], [ "atomic_light", 4 ] ]
   },
   {
     "id": "electronics",
     "type": "item_group",
-    "items": [ [ "atomic_light", 2 ] ]
+    "items": [ [ "afs_atomic_smartphone", 1 ], [ "afs_bio_precision_solderers", 2 ], [ "atomic_light", 2 ] ]
   },
   {
     "id": "lab_dorm",
     "type": "item_group",
-    "items": [ [ "atomic_light", 3 ] ]
+    "items": [ [ "afs_atomic_smartphone", 5 ], [ "atomic_light", 3 ] ]
+  },
+  {
+    "id": "subway",
+    "type": "item_group",
+    "items": [ [ "afs_atomic_smartphone", 1 ] ]
   },
   {
     "id": "hardware",
     "type": "item_group",
-    "items": [ [ "afs_power_cutter", 5 ] ]
+    "items": [ [ "afs_power_cutter", 5 ], [ "atomic_butterchurn", 1 ] ]
   },
   {
     "id": "hardware_bulk",
@@ -226,32 +277,13 @@
     "id": "science",
     "//": "extension of vanilla itemgroup",
     "type": "item_group",
-    "items": [
-      [ "bionic_maintenance_toolkit", 20 ],
-      [ "afs_biomaterial_1", 20 ],
-      [ "afs_neural_io_1", 20 ],
-      [ "afs_material_2", 20 ],
-      [ "afs_magnet_1", 20 ],
-      [ "afs_energy_storage_1", 20 ],
-      [ "afs_circuitry_1", 20 ]
-    ]
+    "items": [ [ "solar_panel_v3", 1 ], [ "recipe_uplift", 4 ] ]
   },
   {
     "id": "tools_medical",
     "//": "extension of vanilla itemgroup",
     "type": "item_group",
     "items": [ [ "bionic_maintenance_toolkit", 20 ] ]
-  },
-  {
-    "id": "surgery",
-    "//": "extension of vanilla itemgroup",
-    "type": "item_group",
-    "items": [ [ "bionic_maintenance_toolkit", 20 ] ]
-  },
-  {
-    "id": "jewelry_accessories",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_watch", 35 ], [ "afs_titanium_tooth", 35 ], [ "afs_titanium_ring", 35 ] ]
   },
   {
     "type": "item_group",
@@ -266,102 +298,28 @@
     ]
   },
   {
-    "id": "rings_and_things",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_watch", 35 ], [ "afs_titanium_ring", 35 ] ]
-  },
-  {
-    "id": "jewelry_back",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_watch", 35 ], [ "afs_titanium_ring", 35 ] ]
-  },
-  {
-    "id": "jewelry_front",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_watch", 35 ], [ "afs_titanium_ring", 35 ] ]
-  },
-  {
-    "id": "weapons",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_bat", 40 ] ]
-  },
-  {
-    "id": "allsporting",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_bat", 40 ] ]
-  },
-  {
-    "id": "sports",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_bat", 40 ] ]
-  },
-  {
-    "id": "college_sports",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_bat", 60 ] ]
-  },
-  {
-    "id": "supplies_mechanics",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_frame", 5 ] ]
-  },
-  {
-    "id": "bikeshop_tools",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_frame", 5 ] ]
-  },
-  {
-    "type": "item_group",
-    "id": "steel_mill_foundry",
-    "items": [ [ "afs_titanium_small", 5 ], { "item": "afs_scrap_titanium", "prob": 5, "count": [ 1, 4 ] } ]
-  },
-  {
-    "id": "oa_ig_rd_metal_trash",
-    "type": "item_group",
-    "items": [ [ "afs_titanium_frame", 5 ], { "item": "afs_scrap_titanium", "prob": 10, "count": [ 2, 8 ] } ]
-  },
-  {
-    "id": "supplies_metal",
-    "type": "item_group",
-    "items": [
-      { "item": "afs_titanium_frame", "prob": 5 },
-      { "item": "afs_scrap_titanium", "prob": 5, "count": [ 2, 8 ] },
-      [ "afs_titanium_small", 5 ]
-    ]
-  },
-  {
-    "id": "clothing_watch",
-    "type": "item_group",
-    "items": [ { "item": "afs_titanium_watch", "prob": 50 } ]
-  },
-  {
-    "id": "accessory_ring",
-    "type": "item_group",
-    "subtype": "distribution",
-    "items": [ { "item": "afs_titanium_ring", "prob": 50 } ]
-  },
-  {
-    "id": "accessory_teeth",
-    "type": "item_group",
-    "subtype": "distribution",
-    "items": [ [ "afs_titanium_tooth", 25 ] ]
-  },
-  {
     "id": "swat_gear",
     "type": "item_group",
     "items": [
       { "item": "xlswat_armor", "prob": 12 },
+      { "item": "xltac_fullhelmet", "prob": 10 },
       { "item": "xlballistic_vest_empty", "prob": 6 },
       { "item": "xlballistic_vest_esapi", "prob": 3 },
       { "item": "boots_combat", "prob": 15, "custom-flags": [ "resized_large" ] },
       { "item": "gloves_tactical", "prob": 10, "custom-flags": [ "resized_large" ] },
       { "item": "tripaw_xlgloves_tactical", "prob": 8 }
     ]
+  },
+  {
+    "id": "swat_helmet",
+    "type": "item_group",
+    "items": [ [ "xltac_fullhelmet", 10 ] ]
   },
   {
     "id": "mil_armor",
     "type": "item_group",
     "items": [
+      { "item": "xltac_fullhelmet", "prob": 6 },
       { "item": "xlballistic_vest_empty", "prob": 6 },
       { "item": "xlballistic_vest_esapi", "prob": 3 },
       { "item": "boots_combat", "prob": 15, "custom-flags": [ "resized_large" ] },
@@ -370,16 +328,24 @@
     ]
   },
   {
-    "id": "rare",
+    "id": "mil_armor_helmet",
     "type": "item_group",
-    "items": [
-      { "item": "xlswat_armor", "prob": 60 },
-      { "item": "xlballistic_vest_empty", "prob": 65 },
-      { "item": "xlballistic_vest_esapi", "prob": 39 },
-      { "item": "boots_combat", "prob": 70, "custom-flags": [ "resized_large" ] },
-      { "item": "gloves_tactical", "prob": 50, "custom-flags": [ "resized_large" ] },
-      { "item": "tripaw_xlgloves_tactical", "prob": 48 }
-    ]
+    "items": [ [ "xltac_fullhelmet", 6 ] ]
+  },
+  {
+    "id": "mil_surplus",
+    "type": "item_group",
+    "items": [ [ "40mm_emp", 4 ] ]
+  },
+  {
+    "id": "grenades",
+    "type": "item_group",
+    "items": [ [ "40mm_emp", 5 ] ]
+  },
+  {
+    "id": "ammo_launcher_grenade",
+    "type": "item_group",
+    "items": [ [ "40mm_emp", 8 ] ]
   },
   {
     "type": "item_group",
@@ -391,12 +357,6 @@
       { "group": "guns_cop", "prob": 5 },
       { "group": "guns_pistol_obscure", "prob": 40 }
     ]
-  },
-  {
-    "id": "science",
-    "type": "item_group",
-    "subtype": "distribution",
-    "items": [ [ "solar_panel_v3", 1 ] ]
   },
   {
     "id": "crate_sports",
@@ -412,29 +372,6 @@
   },
   {
     "type": "item_group",
-    "id": "afs_scrapgroup",
-    "items": [
-      [ "afs_biomaterial_1", 40 ],
-      [ "afs_biomaterial_2", 20 ],
-      [ "afs_biomaterial_3", 10 ],
-      [ "afs_biomaterial_4", 3 ],
-      [ "afs_circuitry_1", 25 ],
-      [ "afs_circuitry_2", 14 ],
-      [ "afs_circuitry_3", 6 ],
-      [ "afs_energy_storage_1", 30 ],
-      [ "afs_energy_storage_2", 19 ],
-      [ "afs_energy_storage_3", 2 ],
-      [ "afs_magnet_1", 18 ],
-      [ "afs_material_1", 100 ],
-      [ "afs_material_2", 40 ],
-      [ "afs_material_3", 20 ],
-      [ "afs_neural_io_1", 65 ],
-      [ "afs_neural_io_2", 10 ],
-      [ "plut_cell", 20 ]
-    ]
-  },
-  {
-    "type": "item_group",
     "id": "exoticplants",
     "items": [
       [ "seed_pineapple", 20 ],
@@ -444,5 +381,15 @@
       [ "seed_lemon", 20 ],
       [ "seed_coconut", 20 ]
     ]
+  },
+  {
+    "id": "hydro",
+    "type": "item_group",
+    "items": [ { "group": "exoticplants", "prob": 25 } ]
+  },
+  {
+    "id": "farming_seeds",
+    "type": "item_group",
+    "items": [ { "group": "exoticplants", "prob": 12 } ]
   }
 ]

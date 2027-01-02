@@ -1,7 +1,229 @@
 [
   {
+    "id": "afs_scrap_t1",
+    "type": "item_group",
+    "items": [
+      [ "afs_circuitry_1", 15 ],
+      [ "afs_energy_storage_1", 15 ],
+      [ "afs_material_1", 20 ],
+      [ "afs_cloth_1", 12 ],
+      [ "afs_magnet_1", 12 ],
+      [ "afs_optics_1", 12 ],
+      [ "afs_neural_io_1", 10 ],
+      [ "afs_biomaterial_1", 10 ]
+    ]
+  },
+  {
+    "id": "afs_scrap_t2",
+    "type": "item_group",
+    "items": [
+      [ "afs_circuitry_2", 15 ],
+      [ "afs_energy_storage_2", 15 ],
+      [ "afs_material_2", 18 ],
+      [ "afs_cloth_2", 12 ],
+      [ "afs_magnet_2", 12 ],
+      [ "afs_optics_2", 12 ],
+      [ "afs_neural_io_2", 10 ],
+      [ "afs_biomaterial_2", 10 ]
+    ]
+  },
+  {
+    "id": "afs_scrap_t3",
+    "type": "item_group",
+    "items": [
+      [ "afs_circuitry_3", 14 ],
+      [ "afs_energy_storage_3", 14 ],
+      [ "afs_material_3", 16 ],
+      [ "afs_cloth_3", 12 ],
+      [ "afs_magnet_3", 12 ],
+      [ "afs_optics_3", 12 ],
+      [ "afs_neural_io_3", 10 ],
+      [ "afs_biomaterial_3", 10 ]
+    ]
+  },
+  {
+    "id": "afs_scrap_t4",
+    "type": "item_group",
+    "items": [
+      [ "afs_circuitry_4", 12 ],
+      [ "afs_energy_storage_4", 12 ],
+      [ "afs_material_4", 14 ],
+      [ "afs_cloth_4", 12 ],
+      [ "afs_magnet_4", 12 ],
+      [ "afs_optics_4", 12 ],
+      [ "afs_neural_io_4", 12 ],
+      [ "afs_biomaterial_4", 12 ]
+    ]
+  },
+  {
+    "id": "afs_scrap_t5",
+    "type": "item_group",
+    "items": [
+      [ "afs_circuitry_5", 10 ],
+      [ "afs_energy_storage_5", 10 ],
+      [ "afs_material_5", 10 ],
+      [ "afs_optics_5", 10 ],
+      [ "afs_neural_io_5", 10 ],
+      [ "afs_biomaterial_5", 10 ]
+    ]
+  },
+  {
+    "type": "item_group",
+    "id": "afs_scrapgroup",
+    "items": [
+      { "group": "afs_scrap_t1", "prob": 50 },
+      { "group": "afs_scrap_t2", "prob": 30 },
+      { "group": "afs_scrap_t3", "prob": 15 },
+      { "group": "afs_scrap_t4", "prob": 5 },
+      [ "plut_cell", 10 ]
+    ]
+  },
+  {
+    "id": "electronics",
+    "type": "item_group",
+    "items": [ { "group": "afs_scrap_t1", "prob": 20 }, { "group": "afs_scrap_t2", "prob": 6 } ]
+  },
+  {
+    "id": "consumer_electronics",
+    "type": "item_group",
+    "items": [ { "group": "afs_scrap_t1", "prob": 15 } ]
+  },
+  {
+    "id": "tools_robotics",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t1", "prob": 20 },
+      { "group": "afs_scrap_t2", "prob": 15 },
+      { "group": "afs_scrap_t3", "prob": 6 }
+    ]
+  },
+  {
+    "id": "robots",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t1", "prob": 20 },
+      { "group": "afs_scrap_t2", "prob": 12 },
+      { "group": "afs_scrap_t3", "prob": 4 }
+    ]
+  },
+  {
+    "id": "science",
+    "type": "item_group",
+    "items": [
+      [ "bionic_maintenance_toolkit", 20 ],
+      { "group": "afs_scrap_t1", "prob": 30 },
+      { "group": "afs_scrap_t2", "prob": 20 },
+      { "group": "afs_scrap_t3", "prob": 8 },
+      { "group": "afs_scrap_t4", "prob": 2 }
+    ]
+  },
+  {
+    "id": "chem_lab",
+    "type": "item_group",
+    "items": [
+      [ "afs_biomaterial_1", 15 ],
+      [ "afs_biomaterial_2", 10 ],
+      [ "afs_biomaterial_3", 5 ],
+      [ "afs_biomaterial_4", 2 ],
+      [ "afs_biomaterial_5", 1 ]
+    ]
+  },
+  {
+    "id": "lab_dorm",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t1", "prob": 12 },
+      { "group": "afs_scrap_t2", "prob": 8 },
+      [ "afs_cloth_1", 10 ],
+      [ "afs_cloth_2", 6 ],
+      [ "afs_cloth_3", 3 ]
+    ]
+  },
+  {
     "id": "surgery",
     "type": "item_group",
-    "items": [ [ "bionic_maintenance_toolkit", 20 ], [ "afs_biomaterial_4", 10 ], [ "afs_neural_io_3", 5 ] ]
+    "items": [
+      [ "bionic_maintenance_toolkit", 20 ],
+      [ "afs_biomaterial_3", 10 ],
+      [ "afs_biomaterial_4", 8 ],
+      [ "afs_neural_io_2", 10 ],
+      [ "afs_neural_io_3", 6 ],
+      [ "afs_neural_io_4", 2 ]
+    ]
+  },
+  {
+    "id": "bionics_sci",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t2", "prob": 12 },
+      { "group": "afs_scrap_t3", "prob": 10 },
+      { "group": "afs_scrap_t4", "prob": 5 },
+      [ "afs_neural_io_4", 6 ],
+      [ "afs_biomaterial_4", 6 ]
+    ]
+  },
+  {
+    "id": "bionics_op",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t3", "prob": 12 },
+      { "group": "afs_scrap_t4", "prob": 8 },
+      { "group": "afs_scrap_t5", "prob": 3 },
+      [ "afs_neural_io_5", 4 ],
+      [ "afs_biomaterial_5", 3 ]
+    ]
+  },
+  {
+    "id": "bionics_bank_vault",
+    "type": "item_group",
+    "items": [ { "group": "afs_scrap_t4", "prob": 15 }, { "group": "afs_scrap_t5", "prob": 8 } ]
+  },
+  {
+    "id": "mil_surplus",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t1", "prob": 10 },
+      { "group": "afs_scrap_t2", "prob": 8 },
+      [ "afs_cloth_2", 6 ],
+      [ "afs_optics_2", 6 ]
+    ]
+  },
+  {
+    "id": "mil_accessories",
+    "type": "item_group",
+    "items": [ [ "afs_optics_2", 8 ], [ "afs_optics_3", 3 ], [ "afs_cloth_3", 4 ] ]
+  },
+  {
+    "id": "rare",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrapgroup", "prob": 15 },
+      { "group": "afs_scrap_t4", "prob": 10 },
+      { "group": "afs_scrap_t5", "prob": 4 }
+    ]
+  },
+  {
+    "id": "vault",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t3", "prob": 15 },
+      { "group": "afs_scrap_t4", "prob": 12 },
+      { "group": "afs_scrap_t5", "prob": 6 }
+    ]
+  },
+  {
+    "id": "vault_good",
+    "type": "item_group",
+    "items": [ { "group": "afs_scrap_t4", "prob": 15 }, { "group": "afs_scrap_t5", "prob": 10 } ]
+  },
+  {
+    "id": "microlab_storage_electric",
+    "type": "item_group",
+    "items": [
+      { "group": "afs_scrap_t2", "prob": 15 },
+      { "group": "afs_scrap_t3", "prob": 12 },
+      { "group": "afs_scrap_t4", "prob": 6 },
+      { "group": "afs_scrap_t5", "prob": 2 }
+    ]
   }
 ]
