@@ -2606,6 +2606,13 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .bn-limbs, .bn-char, .bn-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .char-sheet-grid { grid-template-columns: minmax(0, 1fr); }
   .viewport-modal { position: fixed; }
+  /* Fixed centered prompts resolve percentages against the full viewport, so
+     center and bound them inside the usable height above the mobile dock. */
+  .app-shell.has-mobile-controls .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) {
+    top: calc((100dvh - var(--mobile-dock-h, 0px)) / 2);
+    bottom: auto;
+    max-height: calc(100dvh - var(--mobile-dock-h, 0px));
+  }
   .viewport-modal .modal-footer button { min-height: 38px; }
   .scenario-controls { max-height: clamp(38px, 18dvh, 80px); }
   .viewport-modal:has(.scenario-legend) .modal-header { flex-wrap: wrap; }

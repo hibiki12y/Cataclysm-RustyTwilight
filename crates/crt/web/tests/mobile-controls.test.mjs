@@ -21,6 +21,7 @@ import {
   normalizeMobileDock,
   translateMobileInputKeydown,
 } from '../mobile.js';
+import { renderListModal } from '../panels.js';
 import {
   loadPreferences,
   sanitizePreferences,
@@ -116,6 +117,10 @@ class FakeEl {
   blur() {
     this.blurred += 1;
   }
+  querySelector() {
+    return null;
+  }
+  scrollIntoView() {}
   findById(id) {
     if (this.id === id) return this;
     for (const c of this.children) {
@@ -586,4 +591,401 @@ test('mobile D-pad and dialog cards stay clear of modals and the dock', () => {
   assert.ok(viewportModalZ < slotOverlayZ && slotOverlayZ < questionOverlayZ && questionOverlayZ < dockZ);
   assert.match(mobileCss, /\.app-shell:has\(~\s*\.overlay-backdrop:not\(\[hidden\]\)\)\s*:is\(\.mobile-dpad,\s*\.mobile-dpad-min\)/);
   assert.match(mobileCss, /\.app-shell\.has-mobile-controls\s*~\s*\.overlay-backdrop\s*>\s*\.dialog-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*var\(--mobile-dock-h\)/);
+});
+
+// Evaluate top-level comma/paren-balanced CSS rules and media queries from
+// style.css + mobile.css so landscape/portrait/desktop geometry regressions
+// fail in pure Node without needing a browser.
+function splitTopLevel(str, sep) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth -= 1;
+    else if (ch === sep && depth === 0) {
+      parts.push(str.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(str.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function matchesMedia(query, { width, height, coarse }) {
+  return splitTopLevel(query, ',').some((branch) => {
+    const checks = [...branch.matchAll(/\(([^()]+)\)/g)].map((m) => m[1].trim());
+    if (!checks.length) return true;
+    return checks.every((feat) => {
+      const [rawKey, rawVal] = feat.split(':').map((s) => s.trim());
+      if (rawKey === 'max-width') return width <= Number.parseFloat(rawVal);
+      if (rawKey === 'min-width') return width >= Number.parseFloat(rawVal);
+      if (rawKey === 'max-height') return height <= Number.parseFloat(rawVal);
+      if (rawKey === 'min-height') return height >= Number.parseFloat(rawVal);
+      if (rawKey === 'orientation') return rawVal === 'landscape' ? width > height : height >= width;
+      if (rawKey === 'pointer') return rawVal === 'coarse' ? coarse : !coarse;
+      if (rawKey === 'hover') return rawVal === 'hover' ? !coarse : coarse;
+      return false;
+    });
+  });
+}
+
+function parseCssRules(css, env, sourceOffset = 0) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [];
+  let order = sourceOffset;
+  function walk(text, active) {
+    let i = 0;
+    while (i < text.length) {
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+      if (i >= text.length) break;
+      const start = i;
+      while (i < text.length && text[i] !== '{' && text[i] !== ';') i += 1;
+      if (i >= text.length || text[i] === ';') {
+        i += 1;
+        continue;
+      }
+      const prelude = text.slice(start, i).trim();
+      let depth = 1;
+      const bodyStart = i + 1;
+      i += 1;
+      while (i < text.length && depth > 0) {
+        if (text[i] === '{') depth += 1;
+        else if (text[i] === '}') depth -= 1;
+        i += 1;
+      }
+      const body = text.slice(bodyStart, i - 1);
+      if (prelude.startsWith('@media')) {
+        const cond = prelude.slice('@media'.length).trim();
+        walk(body, active && matchesMedia(cond, env));
+      } else if (prelude.startsWith('@')) {
+        continue;
+      } else if (active) {
+        const decls = {};
+        for (const stmt of body.split(';')) {
+          const colon = stmt.indexOf(':');
+          if (colon === -1) continue;
+          const prop = stmt.slice(0, colon).trim();
+          const val = stmt.slice(colon + 1).trim();
+          if (!prop || !val) continue;
+          if (prop === 'inset') {
+            const toks = splitTopLevel(val, ' ').filter(Boolean);
+            const [t, r = t, b = t, l = r] = toks;
+            decls.top = t;
+            decls.right = r;
+            decls.bottom = b;
+            decls.left = l;
+          } else {
+            decls[prop] = val;
+          }
+        }
+        for (const sel of splitTopLevel(prelude, ',')) {
+          rules.push({ selector: sel, decls, order: order++ });
+        }
+      }
+    }
+  }
+  walk(clean, true);
+  return { rules, nextOrder: order };
+}
+
+function selectorSpecificity(sel) {
+  let ids = 0;
+  let cls = 0;
+  let tags = 0;
+  const reduced = sel.replace(/:is\(([^()]*)\)/g, (_, inner) => {
+    let best = [0, 0, 0];
+    for (const arg of splitTopLevel(inner, ',')) {
+      const sp = selectorSpecificity(arg);
+      if (sp[0] > best[0] || (sp[0] === best[0] && (sp[1] > best[1] || (sp[1] === best[1] && sp[2] > best[2])))) {
+        best = sp;
+      }
+    }
+    ids += best[0];
+    cls += best[1];
+    tags += best[2];
+    return '';
+  });
+  for (const part of reduced.replace(/[>~+]/g, ' ').split(/\s+/).filter(Boolean)) {
+    const withoutAttrs = part.replace(/\[[^\]]+\]/g, () => {
+      cls += 1;
+      return '';
+    });
+    ids += (withoutAttrs.match(/#[a-zA-Z0-9_-]+/g) ?? []).length;
+    cls += (withoutAttrs.match(/\.[a-zA-Z0-9_-]+/g) ?? []).length;
+    const tag = withoutAttrs.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+    if (tag) tags += 1;
+  }
+  return [ids, cls, tags];
+}
+
+function cmpSpec(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+function matchesCenteredModalSelector(sel, { panel, uilist, hasMobileControls }) {
+  if (/:has\(|:not\(|data-frame=|data-nearby=/.test(sel)) return false;
+  const parts = splitTopLevel(sel, ' ').filter(Boolean);
+  const subject = parts.at(-1);
+  if (!subject || !subject.startsWith('.viewport-modal')) return false;
+  const ancestors = parts.slice(0, -1);
+  for (const anc of ancestors) {
+    if (anc === '.app-shell') continue;
+    if (anc === '.app-shell.has-mobile-controls' || anc === '.has-mobile-controls') {
+      if (!hasMobileControls) return false;
+      continue;
+    }
+    return false;
+  }
+  let rest = subject.slice('.viewport-modal'.length);
+  const isMatch = rest.match(/:is\(([^()]+)\)/);
+  if (isMatch) {
+    const opts = splitTopLevel(isMatch[1], ',');
+    const matched = opts.some((opt) => opt === `[data-panel="${panel}"]`);
+    if (!matched) return false;
+    rest = rest.replace(isMatch[0], '');
+  }
+  for (const attr of [...rest.matchAll(/\[([^=\]]+)="([^"]+)"\]/g)]) {
+    if (attr[1] === 'data-panel' && attr[2] !== panel) return false;
+    if (attr[1] === 'data-uilist' && attr[2] !== String(uilist)) return false;
+    if (attr[1] !== 'data-panel' && attr[1] !== 'data-uilist') return false;
+    rest = rest.replace(attr[0], '');
+  }
+  return rest.trim() === '';
+}
+
+function evalCssLength(expr, { pctBase, dvhPx, dockH }) {
+  if (expr === 'auto' || expr === 'none') return expr;
+  const substituted = expr
+    .replace(/env\([^,]+,\s*([^)]+)\)/g, '$1')
+    .replace(/var\(--mobile-dock-h(?:,\s*[^)]+)?\)/g, `${dockH}px`)
+    .replace(/calc\(/g, '(')
+    .replace(/(-?\d+(?:\.\d+)?)dvh\b/g, (_, n) => String((Number(n) / 100) * dvhPx))
+    .replace(/(-?\d+(?:\.\d+)?)vh\b/g, (_, n) => String((Number(n) / 100) * dvhPx))
+    .replace(/(-?\d+(?:\.\d+)?)%/g, (_, n) => String((Number(n) / 100) * pctBase))
+    .replace(/(-?\d+(?:\.\d+)?)px\b/g, '$1');
+  if (!/^[\d.+\-*/()\s]+$/.test(substituted)) {
+    throw new Error(`Unsupported CSS length expression: ${expr} -> ${substituted}`);
+  }
+  const tokens = substituted.match(/\d+(?:\.\d+)?|[+\-*/()]/g);
+  let pos = 0;
+  function parseExpr() {
+    let val = parseTerm();
+    while (tokens[pos] === '+' || tokens[pos] === '-') {
+      const op = tokens[pos++];
+      const rhs = parseTerm();
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  }
+  function parseTerm() {
+    let val = parseFactor();
+    while (tokens[pos] === '*' || tokens[pos] === '/') {
+      const op = tokens[pos++];
+      const rhs = parseFactor();
+      val = op === '*' ? val * rhs : val / rhs;
+    }
+    return val;
+  }
+  function parseFactor() {
+    if (tokens[pos] === '(') {
+      pos += 1;
+      const val = parseExpr();
+      assert.equal(tokens[pos++], ')');
+      return val;
+    }
+    if (tokens[pos] === '-') {
+      pos += 1;
+      return -parseFactor();
+    }
+    return Number(tokens[pos++]);
+  }
+  const out = parseExpr();
+  assert.equal(pos, tokens.length);
+  return out;
+}
+
+function resolveModalGeometry(styleCss, mobileCss, { width, height, coarse, hasMobileControls, panel, uilist = true }) {
+  const env = { width, height, coarse };
+  const s1 = parseCssRules(styleCss, env, 0);
+  const s2 = parseCssRules(mobileCss, env, s1.nextOrder);
+  const allRules = [...s1.rules, ...s2.rules];
+
+  let dockHExpr = '0px';
+  for (const r of allRules) {
+    if (r.decls['--mobile-dock-h'] === undefined) continue;
+    if (r.selector === 'body') dockHExpr = r.decls['--mobile-dock-h'];
+    if (r.selector === 'body:has(> .app-shell.has-mobile-controls)' && hasMobileControls) {
+      dockHExpr = r.decls['--mobile-dock-h'];
+    }
+  }
+  const dockH = evalCssLength(dockHExpr, { pctBase: height, dvhPx: height, dockH: 0 });
+
+  const matched = allRules
+    .filter((r) => matchesCenteredModalSelector(r.selector, { panel, uilist, hasMobileControls }))
+    .map((r) => ({ ...r, spec: selectorSpecificity(r.selector) }))
+    .sort((a, b) => cmpSpec(a.spec, b.spec) || a.order - b.order);
+
+  const computed = {};
+  for (const r of matched) Object.assign(computed, r.decls);
+
+  const pctBase = computed.position === 'fixed' ? height : height - (hasMobileControls ? dockH : 0);
+  const topPx = evalCssLength(computed.top, { pctBase, dvhPx: height, dockH });
+  const maxHeightPx = evalCssLength(computed['max-height'], { pctBase, dvhPx: height, dockH });
+  const bottomVal = evalCssLength(computed.bottom, { pctBase, dvhPx: height, dockH });
+  return { computed, dockH, dockTop: hasMobileControls ? height - dockH : height, topPx, maxHeightPx, bottomVal };
+}
+
+/// Wait (`|` -> `w`), Set Alarm (`|` -> `a`), sleep, sleep-question, and
+/// interrupted modals render in `#list-modal` and become `position: fixed`
+/// below 680px. Cap and center them inside the usable height above
+/// `#mobile-dock` on landscape/portrait mobile viewports while preserving
+/// desktop layout and PR #607's mobile-dock layering.
+test('wait and alarm modals keep footer and bottom rows above #mobile-dock on landscape viewports', (t) => {
+  const styleCss = fs.readFileSync(path.join(WEB_DIR, 'style.css'), 'utf8');
+  const mobileCss = fs.readFileSync(path.join(WEB_DIR, 'mobile.css'), 'utf8');
+
+  // Verify both Wait a while and Set alarm render #list-modal[data-panel="wait"]
+  // with a scrollable .list-scroll-wrap and a pinned .modal-footer.
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createDocumentFragment: () => new FakeEl('fragment'),
+    activeElement: null,
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  });
+  const findByClass = (root, cls) => {
+    const out = [];
+    const walk = (n) => {
+      if (String(n.className).split(/\s+/).includes(cls)) out.push(n);
+      for (const c of n.children ?? []) walk(c);
+    };
+    walk(root);
+    return out;
+  };
+  for (const [label, rows] of [
+    ['wait', ['1', '2', '3', '4', '5', '6', 'c', 'd', 'n', 'k', 'm', 'W']],
+    ['alarm', ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'd', 'n', 'k', 'm']],
+  ]) {
+    const listModal = new FakeEl('div', 'list-modal');
+    const cursorBanner = new FakeEl('div', 'cursor-banner');
+    renderListModal(
+      listModal,
+      cursorBanner,
+      {
+        mode: 'panel',
+        map: false,
+        overmap_mini: { kind: 'scenario' },
+        list: {
+          id: 'wait',
+          title: label === 'wait' ? 'Wait' : 'Set alarm',
+          rows: rows.map((k, i) => ({
+            id: i + 1,
+            enabled: true,
+            selected: i === 0,
+            cells: [k, `${label} ${k}`],
+            command: { cmd: 'choose', panel: 'wait', row: i + 1, action: '.' },
+          })),
+        },
+      },
+      'player',
+      'en',
+      { keymap: 'bn', onCommand() {}, onBack() {}, onEditSubmit() {} },
+    );
+    assert.equal(listModal.dataset.panel, 'wait', `${label} modal must set data-panel="wait"`);
+    assert.equal(findByClass(listModal, 'list-scroll-wrap').length, 1);
+    assert.equal(findByClass(listModal, 'list-row').length, rows.length);
+    assert.equal(findByClass(listModal, 'modal-footer').length, 1);
+  }
+
+  // Confirm flex shrink/scroll rules keep .modal-footer pinned and .list-scroll-wrap scrollable.
+  assert.match(styleCss, /\.list-split-body\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);
+  assert.match(styleCss, /\.list-scroll-wrap\s*\{[^}]*overflow-y:\s*auto;\s*min-height:\s*0;/);
+  assert.match(styleCss, /\.modal-footer,\s*\.bn-legend-bar\s*\{[^}]*flex-shrink:\s*0;/);
+
+  // Landscape viewports with mobile controls active: Wait (12 rows, ~430px),
+  // Alarm (14 rows, ~486px), short Wait (2 rows, ~150px), and interrupted/sleep
+  // prompts (~274px) must all stay cleanly above #mobile-dock with bottom: auto.
+  for (const vp of [
+    { width: 568, height: 320, coarse: true },
+    { width: 568, height: 320, coarse: false },
+    { width: 640, height: 360, coarse: true },
+    { width: 568, height: 300, coarse: true },
+  ]) {
+    for (const panel of ['wait', 'sleep', 'sleep-question', 'interrupted']) {
+      const geo = resolveModalGeometry(styleCss, mobileCss, { ...vp, hasMobileControls: true, panel });
+      assert.equal(geo.computed.position, 'fixed');
+      assert.equal(geo.dockH, 76, `expected compact landscape dock height at ${vp.width}x${vp.height}`);
+      assert.ok(
+        geo.maxHeightPx <= geo.dockTop,
+        `${panel} max-height ${geo.maxHeightPx} exceeds dock top ${geo.dockTop} at ${vp.width}x${vp.height}`,
+      );
+      for (const intrinsicH of [150, 274, 430, 486]) {
+        const renderedH = Math.min(intrinsicH, geo.maxHeightPx);
+        const modalTop = geo.topPx - renderedH / 2;
+        const modalBottom = geo.topPx + renderedH / 2;
+        assert.ok(modalTop >= 0, `${panel} (h=${intrinsicH}) clips above top (${modalTop}) at ${vp.width}x${vp.height}`);
+        assert.ok(
+          modalBottom <= geo.dockTop,
+          `${panel} (h=${intrinsicH}) bottom ${modalBottom} overlaps #mobile-dock top ${geo.dockTop} at ${vp.width}x${vp.height}`,
+        );
+      }
+      assert.equal(geo.bottomVal, 'auto', `${panel} at ${vp.width}x${vp.height} must clear mobile.css bottom`);
+    }
+  }
+
+  // Portrait phone (320x568): a 430px wait list must stay above the 84px dock (484px).
+  const portrait = resolveModalGeometry(styleCss, mobileCss, {
+    width: 320,
+    height: 568,
+    coarse: true,
+    hasMobileControls: true,
+    panel: 'wait',
+  });
+  assert.equal(portrait.dockH, 84);
+  assert.equal(portrait.bottomVal, 'auto');
+  assert.ok(portrait.topPx + Math.min(430, portrait.maxHeightPx) / 2 <= portrait.dockTop);
+
+  // Wider landscape phone (>680px, e.g. 844x390): stays position: absolute inside
+  // .viewport-pane (which already subtracts --mobile-dock-h) without double subtraction.
+  const wideLandscape = resolveModalGeometry(styleCss, mobileCss, {
+    width: 844,
+    height: 390,
+    coarse: true,
+    hasMobileControls: true,
+    panel: 'wait',
+  });
+  assert.equal(wideLandscape.computed.position, 'absolute');
+  assert.equal(wideLandscape.maxHeightPx, 390 - 76);
+
+  // Spectator / dock hidden at 568x320 still uses the full 320px viewport.
+  const watchLandscape = resolveModalGeometry(styleCss, mobileCss, {
+    width: 568,
+    height: 320,
+    coarse: true,
+    hasMobileControls: false,
+    panel: 'wait',
+  });
+  assert.equal(watchLandscape.dockH, 0);
+  assert.equal(watchLandscape.maxHeightPx, 320);
+
+  // Desktop 1280x800 layout stays untouched: position: absolute inside #viewport-pane.
+  const desktop = resolveModalGeometry(styleCss, mobileCss, {
+    width: 1280,
+    height: 800,
+    coarse: false,
+    hasMobileControls: false,
+    panel: 'wait',
+    uilist: true,
+  });
+  assert.equal(desktop.computed.position, 'absolute');
+  assert.equal(desktop.topPx, 400);
+  assert.equal(desktop.maxHeightPx, 800 - 32);
 });
