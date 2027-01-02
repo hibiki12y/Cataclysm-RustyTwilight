@@ -502,6 +502,7 @@ impl World<'_> {
             a.stop(AutodriveStop::Cancelled);
         }
         v.speed = 0;
+        self.sync_decks();
         Ok(())
     }
 
@@ -959,5 +960,79 @@ mod tests {
         }
         let path = compute_path(&w, &v, Point { x: 16, y: 13 }, AUTODRIVE_MAX_NODES);
         assert!(path.is_some());
+    }
+
+    /// What: cancelling autodrive on a multi-deck vehicle zeroes upper-deck
+    /// speed so snapshots reload cleanly. Why: issue #857 (`cancel_autodrive`
+    /// omitted `sync_decks`, causing `"vehicle decks apart"` on reload). How:
+    /// spawn `bus_double_decker`, step autodrive forward to speed 1, call
+    /// `cancel_autodrive`, assert both decks stop at speed 0 and round-trip a
+    /// snapshot through `restore_snapshot`.
+    #[test]
+    fn cancel_autodrive_syncs_upper_deck_speed_for_save_reload() {
+        let data = &crate::catalog::checkout::checkout().0;
+        let pavement = || {
+            let cells = vec![
+                crate::Cell {
+                    terrain: data.terrain("t_pavement").unwrap(),
+                    furniture: None,
+                };
+                64 * 64
+            ];
+            World::new(
+                crate::Map::from_cells(data, 64, 64, cells),
+                Point { x: 0, y: 0 },
+            )
+            .unwrap()
+        };
+        let fresh = || {
+            let mut w = pavement();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            w.enable_traps(42).unwrap();
+            w.enable_vehicle_hazards(42).unwrap();
+            w
+        };
+        let region = RegionCoord::new(1, 0);
+        let mut w = fresh();
+        w.enter_zone(&region.zone_id(), Some(pavement())).unwrap();
+        let id = w
+            .spawn_vehicle(
+                "bus_double_decker",
+                Point { x: 30, y: 30 },
+                Direction::East,
+                100,
+            )
+            .unwrap();
+        let upper = w
+            .decks(id)
+            .find(|v| v.is_upper_deck())
+            .expect("upper deck")
+            .id;
+        w.player = w.vehicle(id).unwrap().seat(w.parts_data()).unwrap();
+        w.vehicle_action(id, VehicleAction::Board).unwrap();
+        w.vehicle_action(id, VehicleAction::Start).unwrap();
+        w.start_autodrive(id, Point { x: 40, y: 30 }).unwrap();
+        assert_eq!(w.step_autodrive(id).unwrap(), None);
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 1);
+
+        w.cancel_autodrive(id).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+
+        let snap = w.snapshot().unwrap();
+        let mut restored = fresh();
+        restored
+            .restore_snapshot(&snap, |_| Ok(pavement()))
+            .expect("snapshot after cancel_autodrive must reload cleanly");
+        assert_eq!(restored.vehicle(id).unwrap().speed, 0);
+        assert_eq!(restored.vehicle(upper).unwrap().speed, 0);
     }
 }
