@@ -145,8 +145,10 @@ impl World<'_> {
             })
     }
 
-    /// Whether nothing at all carries the vehicle: it flies or it falls.
-    pub(in crate::world::vehicles) fn adrift(&self, v: &Vehicle) -> bool {
+    /// Whether nothing at all carries any part of the vehicle, so it can drop
+    /// straight through to the floor below without clipping into a roof, solid
+    /// terrain, or lower vehicle.
+    pub(super) fn can_fall(&self, v: &Vehicle) -> bool {
         let Some(map) = self.zone_map(&v.zone).filter(|m| m.elevation() != 0) else {
             return false;
         };
@@ -157,6 +159,31 @@ impl World<'_> {
                 .iter()
                 .filter_map(|p| v.position(p.offset))
                 .all(|p| !self.holds_up(map, below.as_deref(), p))
+    }
+
+    /// Whether the vehicle is airborne rather than resting on a supporting
+    /// floor. Under `VEH_FLIGHT_ROOF_SUPPORT`, every part must sit on a
+    /// supported floor to count as landed so grazing a roof edge keeps the
+    /// craft airborne.
+    pub(in crate::world::vehicles) fn adrift(&self, v: &Vehicle) -> bool {
+        let Some(map) = self.zone_map(&v.zone).filter(|m| m.elevation() != 0) else {
+            return false;
+        };
+        if v.folded_item.is_some() || v.systems.racked.is_some() {
+            return false;
+        }
+        if self.in_wave(crate::world::gates::VEH_FLIGHT_ROOF_SUPPORT) {
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .any(|p| !map.at(p).map_or(true, |c| map.supported(c)))
+        } else {
+            let below = self.floor_id(&v.zone, Vertical::Down);
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .all(|p| !self.holds_up(map, below.as_deref(), p))
+        }
     }
 
     /// The aircraft in the air that `v` is.
@@ -261,7 +288,13 @@ impl World<'_> {
             .iter()
             .any(|&p| map.at(p).map_or(true, |c| map.supported(c)))
         {
-            return Err(ClimbRefusal::Landed);
+            return Err(
+                if self.in_wave(crate::world::gates::VEH_FLIGHT_ROOF_SUPPORT) && self.adrift(v) {
+                    ClimbRefusal::Obstacle
+                } else {
+                    ClimbRefusal::Landed
+                },
+            );
         }
         let below = self
             .floor_id(&v.zone, Vertical::Down)
@@ -488,6 +521,436 @@ impl World<'_> {
             zone = next.ensure_floor(&zone, Vertical::Up, floors)?;
         }
         *self = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::checkout,
+        vehicles::{DriveRefusal, VehicleAction::*},
+        Action, Calendar, Cell, Map, Point, Survivor, Wave,
+    };
+
+    fn test_world(wave: Wave) -> World<'static> {
+        let data = &checkout().0;
+        let pavement = Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(data, 60, 60, vec![pavement; 60 * 60]),
+            Point { x: 1, y: 1 },
+        )
+        .unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.seed_combat(42);
+        w.enable_wave(wave).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        w.enable_traps(42).unwrap();
+        w.enable_vehicle_hazards(42).unwrap();
+        w
+    }
+
+    fn reload_check(initial: &World<'static>, world: &World<'static>) -> Result<World<'static>> {
+        let text = serde_json::to_string(&world.snapshot()?)?;
+        let mut fresh = initial.clone();
+        fresh.restore_snapshot(&serde_json::from_str(&text)?, |_| unreachable!())?;
+        assert_eq!(serde_json::to_string(&fresh.snapshot()?)?, text);
+        Ok(fresh)
+    }
+
+    fn board_helicopter(
+        initial: &World<'static>,
+        origin: Point,
+        facing: Direction,
+    ) -> Result<World<'static>> {
+        let mut w = initial.clone();
+        let id = w.spawn_vehicle("2seater2", origin, facing, 100)?;
+        let near = (0..60).flat_map(|y| (0..60).map(move |x| Point { x, y }));
+        let mut w = near
+            .filter(|&p| w.vehicle_at(p).is_none())
+            .find_map(|p| {
+                let mut cand = w.clone();
+                cand.player = p;
+                cand.vehicle_action(id, Board).ok().map(|_| cand)
+            })
+            .context("no way into 2seater2")?;
+        w.vehicle_action(id, Start)?;
+        Ok(w)
+    }
+
+    /// What: grazing a z=2 roof with a few nose/side tiles keeps the
+    /// helicopter airborne instead of silently landing over `t_open_air`,
+    /// while flying squarely onto a wide roof lands cleanly with valid saves.
+    /// Why: reproduces `#652`, where touching one `t_flat_roof` tile flipped
+    /// `adrift` to `false`, zeroed speed over open air, and let Stop+Release
+    /// produce an unloadable `vehicle overlaps player` save.
+    /// How: fly `2seater2` east at `z=2` past a side-grazing `t_flat_roof`
+    /// strip and onto a wide `t_flat_roof`, checking flight state, refusals,
+    /// and snapshot reload at every step.
+    #[test]
+    fn grazing_z2_roof_does_not_land_over_open_air_or_corrupt_save() -> Result<()> {
+        let data = &checkout().0;
+        let roof = Cell {
+            terrain: data.terrain("t_flat_roof").context("roof")?,
+            furniture: None,
+        };
+
+        // Part 1: side/nose graze where pilot seat stays over t_open_air.
+        let initial = test_world(Wave::CURRENT);
+        let mut w = board_helicopter(&initial, Point { x: 20, y: 30 }, Direction::East)?;
+        w.vehicle_action(1, Climb { up: true })?;
+        w.vehicle_action(1, Climb { up: true })?;
+        assert_eq!(w.map().elevation(), 2);
+        let z2 = w.active_zone().to_owned();
+        for x in 24..34 {
+            for y in 24..30 {
+                w.edit_floor(&z2, Point { x, y }, roof)?;
+            }
+        }
+        w.invalidate_visibility();
+        w.refresh_senses();
+        // Accelerate east so nose/north strip (y=29) overlaps the roof while
+        // pilot seat (y=30) and bulk remain over t_open_air.
+        for _ in 0..3 {
+            w.vehicle_action(
+                1,
+                Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )?;
+            let v = w.vehicle(1).context("heli")?;
+            assert!(
+                w.flight_report(1).context("flight")?.flying,
+                "grazing roof at origin {:?} must stay airborne",
+                v.origin
+            );
+            assert!(
+                v.speed > 0,
+                "grazing roof at origin {:?} must not silently drop speed to 0",
+                v.origin
+            );
+            w = reload_check(&initial, &w)?;
+        }
+        // Now brake while straddling the roof edge (y=29 on roof, y=30 on air).
+        while w.vehicle(1).context("heli")?.speed != 0 {
+            w.vehicle_action(1, Brake)?;
+        }
+        let v = w.vehicle(1).context("heli")?;
+        assert!(
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .any(|p| w.map().at(p).is_some_and(|c| c.terrain.id == "t_flat_roof")),
+            "expected vehicle to straddle roof at {:?}",
+            v.origin
+        );
+        assert_eq!(w.map().at(w.player()).unwrap().terrain.id, "t_open_air");
+        assert!(w.flight_report(1).context("flight")?.flying);
+        assert_eq!(
+            w.vehicle_action(1, Stop)
+                .unwrap_err()
+                .downcast::<DriveRefusal>()
+                .ok(),
+            Some(DriveRefusal::RotorsAloft),
+            "must refuse stopping rotors while hanging over open air"
+        );
+        w.vehicle_action(1, Release)?;
+        assert!(
+            w.boarded_vehicle().is_some() && w.passenger_only(),
+            "releasing controls over open air must keep pilot aboard"
+        );
+        reload_check(&initial, &w)?;
+
+        // Part 2: flying straight onto a wide z=2 roof lands only once fully supported.
+        let initial2 = test_world(Wave::CURRENT);
+        let mut w2 = board_helicopter(&initial2, Point { x: 18, y: 30 }, Direction::East)?;
+        w2.vehicle_action(1, Climb { up: true })?;
+        w2.vehicle_action(1, Climb { up: true })?;
+        let z2 = w2.active_zone().to_owned();
+        for x in 26..48 {
+            for y in 25..36 {
+                w2.edit_floor(&z2, Point { x, y }, roof)?;
+            }
+        }
+        w2.invalidate_visibility();
+        w2.refresh_senses();
+        let mut landed = false;
+        for _ in 0..20 {
+            w2.vehicle_action(
+                1,
+                Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )?;
+            let v = w2.vehicle(1).context("heli")?;
+            if !w2.flight_report(1).context("flight")?.flying {
+                // Must only land once the entire helicopter (including pilot seat) is on roof.
+                assert_eq!(v.speed, 0);
+                assert_eq!(w2.map().at(w2.player()).unwrap().terrain.id, "t_flat_roof");
+                assert!(v
+                    .parts
+                    .iter()
+                    .filter_map(|p| v.position(p.offset))
+                    .all(|p| w2
+                        .map()
+                        .at(p)
+                        .is_some_and(|c| c.terrain.id == "t_flat_roof")));
+                assert_eq!(w2.climb_refusal(1, false), Some(ClimbRefusal::Landed));
+                landed = true;
+                break;
+            }
+            w2 = reload_check(&initial2, &w2)?;
+        }
+        assert!(landed, "helicopter should land once fully on wide roof");
+        w2.vehicle_action(1, Stop)?;
+        w2.vehicle_action(1, Release)?;
+        assert!(w2.boarded_vehicle().is_none());
+        reload_check(&initial2, &w2)?;
+        Ok(())
+    }
+
+    /// What: descending onto a roof edge keeps the helicopter airborne, refuses
+    /// further descent with `Obstacle`, and losing fuel over that roof edge
+    /// does not drop the craft through the roof into walls below or corrupt saves.
+    /// Why: ensures `adrift` and `plummet` stay safe when a craft straddles a
+    /// roof above building walls.
+    /// How: place `t_wall` on `z=0` under a `z=1` `t_flat_roof` edge, descend
+    /// `2seater2` from `z=2` to `z=1` straddling the edge, empty fuel, wait,
+    /// release controls, and reload.
+    #[test]
+    fn roof_edge_descent_and_fuel_loss_stay_safe_and_loadable() -> Result<()> {
+        let data = &checkout().0;
+        let roof = Cell {
+            terrain: data.terrain("t_flat_roof").context("roof")?,
+            furniture: None,
+        };
+        let wall = Cell {
+            terrain: data.terrain("t_wall").context("wall")?,
+            furniture: None,
+        };
+        let mut initial = test_world(Wave::CURRENT);
+        let z0 = initial.active_zone().to_owned();
+        for x in 21..30 {
+            for y in 27..34 {
+                initial.edit_floor(&z0, Point { x, y }, wall)?;
+            }
+        }
+        initial.invalidate_visibility();
+        initial.refresh_senses();
+        // Spawn east-facing 2seater2 at (12, 30) clear of the wall, climb to z=2,
+        // move east so nose (x=21) is over the z=1 roof while origin (x=20) is over open air.
+        let mut w = board_helicopter(&initial, Point { x: 12, y: 30 }, Direction::East)?;
+        w.vehicle_action(1, Climb { up: true })?;
+        let z1 = w.active_zone().to_owned();
+        for x in 21..30 {
+            for y in 27..34 {
+                w.edit_floor(&z1, Point { x, y }, roof)?;
+            }
+        }
+        w.invalidate_visibility();
+        w.refresh_senses();
+        w.vehicle_action(1, Climb { up: true })?;
+        // Fly east until origin.x == 20.
+        while w.vehicle(1).context("heli")?.origin.x < 20 {
+            let gap = 20 - w.vehicle(1).context("heli")?.origin.x;
+            let throttle = if gap > 2 {
+                1
+            } else if w.vehicle(1).context("heli")?.speed > 1 {
+                -1
+            } else {
+                0
+            };
+            w.vehicle_action(1, Drive { steer: 0, throttle })?;
+        }
+        while w.vehicle(1).context("heli")?.speed != 0 {
+            w.vehicle_action(1, Brake)?;
+        }
+        w.vehicle_mut(1).origin = Point { x: 20, y: 30 };
+        w.player = Point { x: 20, y: 30 };
+        w.refresh_vehicle_sight();
+
+        w.vehicle_action(1, Climb { up: false })?;
+        assert_eq!(w.map().elevation(), 1);
+        assert!(w.flight_report(1).context("flight")?.flying);
+        assert_eq!(w.climb_refusal(1, false), Some(ClimbRefusal::Obstacle));
+        assert_eq!(
+            w.vehicle_action(1, Stop)
+                .unwrap_err()
+                .downcast::<DriveRefusal>()
+                .ok(),
+            Some(DriveRefusal::RotorsAloft)
+        );
+        w = reload_check(&initial, &w)?;
+
+        // Empty tanks while straddling the roof edge above z=0 walls.
+        for part in &mut w.vehicle_mut(1).parts {
+            part.charges = 0;
+            part.liquid = None;
+            part.fuel = None;
+        }
+        w.advance_wait(100)?;
+        w.advance_wait(100)?;
+        // Must not phase through the roof into z=0 walls.
+        assert_eq!(w.map().elevation(), 1);
+        assert!(!w.vehicle(1).context("heli")?.engine_on);
+        w.vehicle_action(1, Release)?;
+        assert!(w.boarded_vehicle().is_some() && w.passenger_only());
+        reload_check(&initial, &w)?;
+        Ok(())
+    }
+
+    /// What: `Release`, `stand_up`, and `leave_seat` never leave an unboarded
+    /// player or NPC passenger on `t_open_air`, even on pre-gate waves or when
+    /// a parked vehicle overhangs a roof edge.
+    /// Why: `save.rs` rejects any unboarded occupant on a tile without
+    /// `vehicle_foothold` (`vehicle overlaps player` / `invalid or obstructed mount`).
+    /// How: park a helicopter on a `z=1` roof edge with engine off, verify
+    /// `Release` over `t_open_air` keeps the player boarded as a rider, opening
+    /// an adjacent roof door keeps them boarded, stepping onto `t_flat_roof`
+    /// unboards cleanly, and `stand_up` relocates an overhanging NPC passenger.
+    #[test]
+    fn release_and_stand_up_never_leave_unboarded_occupants_on_open_air() -> Result<()> {
+        let data = &checkout().0;
+        let roof = Cell {
+            terrain: data.terrain("t_flat_roof").context("roof")?,
+            furniture: None,
+        };
+        let closed_door = Cell {
+            terrain: data.terrain("t_door_c").context("door")?,
+            furniture: None,
+        };
+        // Use an older wave (0.284.0) where partial roof overlap still marks
+        // `!adrift`, proving the Release/stand_up guard protects old waves too.
+        let mut initial = test_world(Wave::of_release("0.284.0").context("0.284.0")?);
+        let comm = crate::community::CommunityCatalog::from_json(
+            &serde_json::json!([
+                {"type":"npc_class","id":"pal","name":"pal","job_description":"test"},
+                {"type":"faction","id":"your_followers","name":"followers","likes_u":0,"respects_u":0,"trusts_u":0,"known_by_u":true,"size":10,"power":10,"food_supply":{"rations":0},"wealth":0,"currency":"USD"},
+                {"type":"npc","id":"pal","name_suffix":"pal","class":"pal","faction":"your_followers"}
+            ])
+            .to_string(),
+        )?;
+        initial.enable_community(&comm)?;
+        let mut w = board_helicopter(&initial, Point { x: 20, y: 30 }, Direction::East)?;
+        w.vehicle_action(1, Climb { up: true })?;
+        let z1 = w.active_zone().to_owned();
+        // Roof only under nose (x=21) and north of pilot (20, 29); pilot seat
+        // (20, 30) and co-pilot seat (20, 31) stay over t_open_air.
+        for x in 21..26 {
+            for y in 27..35 {
+                w.edit_floor(&z1, Point { x, y }, roof)?;
+            }
+        }
+        w.edit_floor(&z1, Point { x: 20, y: 28 }, closed_door)?;
+        w.edit_floor(&z1, Point { x: 19, y: 28 }, roof)?;
+        w.invalidate_visibility();
+        w.refresh_senses();
+        w.vehicle_action(1, Stop)?;
+        assert!(!w.vehicle(1).context("heli")?.engine_on);
+        assert_eq!(w.map().at(w.player()).unwrap().terrain.id, "t_open_air");
+
+        // Release must keep pilot boarded as a rider over t_open_air.
+        w.vehicle_action(1, Release)?;
+        assert!(w.boarded_vehicle().is_some() && w.passenger_only());
+        reload_check(&initial, &w)?;
+
+        // Case 2: pilot on roof tile, follower passenger on overhanging t_open_air seat.
+        let mut w2 = board_helicopter(&initial, Point { x: 20, y: 30 }, Direction::East)?;
+        w2.vehicle_action(1, Climb { up: true })?;
+        let z1 = w2.active_zone().to_owned();
+        // Cover origin (20, 30) and north/west exits with roof, leave (20, 31) as t_open_air.
+        for x in 14..24 {
+            for y in 27..=30 {
+                w2.edit_floor(&z1, Point { x, y }, roof)?;
+            }
+        }
+        w2.invalidate_visibility();
+        w2.refresh_senses();
+        let npc_id = w2.spawn_npc("pal", Point { x: 15, y: 28 })?;
+        w2.npc_mut(npc_id).duty = crate::community::Duty::Follow;
+        w2.npc_mut(npc_id).position = Point { x: 20, y: 31 };
+        w2.fleet
+            .as_mut()
+            .unwrap()
+            .state
+            .passengers
+            .insert(npc_id, [0, 1]);
+        assert_eq!(
+            w2.map().at(Point { x: 20, y: 31 }).unwrap().terrain.id,
+            "t_open_air"
+        );
+        w2.vehicle_action(1, Stop)?;
+        w2.vehicle_action(1, Release)?;
+        assert!(w2.boarded_vehicle().is_none());
+        let npc_pos = w2.npc(npc_id).context("npc")?.position;
+        assert_ne!(
+            w2.map().at(npc_pos).unwrap().terrain.id,
+            "t_open_air",
+            "stand_up must not leave passenger unboarded on t_open_air"
+        );
+        reload_check(&initial, &w2)?;
+
+        // Case 3: rider on overhanging seat opening an adjacent building door
+        // must not stay unboarded on t_open_air.
+        let mut w3 = board_helicopter(&initial, Point { x: 20, y: 30 }, Direction::East)?;
+        w3.vehicle_action(1, Climb { up: true })?;
+        let z1 = w3.active_zone().to_owned();
+        // Put t_flat_roof under nose (21, 30) so old wave says !adrift, and
+        // place a closed door off the vehicle directly north of (-1, -1) -> (19, 28).
+        w3.edit_floor(&z1, Point { x: 21, y: 30 }, roof)?;
+        w3.edit_floor(&z1, Point { x: 19, y: 28 }, closed_door)?;
+        w3.edit_floor(&z1, Point { x: 18, y: 28 }, roof)?;
+        w3.invalidate_visibility();
+        w3.refresh_senses();
+        w3.vehicle_action(1, Stop)?;
+        w3.vehicle_action(1, Release)?;
+        // Walk from (20, 30) -> (19, 30) -> open door at (19, 29) -> (19, 29) (still over t_open_air).
+        assert_eq!(
+            w3.apply(Action::Step(Direction::West)),
+            crate::Outcome::Moved
+        );
+        assert_eq!(
+            w3.apply(Action::Step(Direction::North)),
+            crate::Outcome::Opened
+        );
+        assert_eq!(
+            w3.apply(Action::Step(Direction::North)),
+            crate::Outcome::Moved
+        );
+        assert_eq!(w3.player(), Point { x: 19, y: 29 });
+        assert_eq!(w3.map().at(w3.player()).unwrap().terrain.id, "t_open_air");
+        // Bump closed building door at (19, 28) off the vehicle: opens door without moving off (19, 29).
+        assert_eq!(
+            w3.apply(Action::Step(Direction::North)),
+            crate::Outcome::Opened
+        );
+        assert_eq!(w3.player(), Point { x: 19, y: 29 });
+        assert!(
+            w3.boarded_vehicle().is_some(),
+            "opening an adjacent door from an overhanging seat must keep rider aboard"
+        );
+        reload_check(&initial, &w3)?;
+        // Now step through the opened door onto (19, 28): unboards cleanly!
+        assert_eq!(
+            w3.apply(Action::Step(Direction::North)),
+            crate::Outcome::Moved
+        );
+        assert_eq!(w3.player(), Point { x: 19, y: 28 });
+        assert!(w3.boarded_vehicle().is_none());
+        reload_check(&initial, &w3)?;
         Ok(())
     }
 }

@@ -326,14 +326,20 @@ impl World<'_> {
             return Refused(None);
         }
         let own = v.occupies(target).then(|| v.mount_at(target)).flatten();
-        // Nobody steps out of a vehicle that hangs in the air.
-        let powered = self.under_way(v) || self.aloft(v, data).is_some();
-        if own.is_none() && powered {
+        // Nobody steps out of a vehicle that hangs in the air, or onto open air.
+        let airborne = self.aloft(v, data);
+        let flying = airborne.is_some_and(|flight| flight.flies_at(v.speed));
+        let powered = self.under_way(v) || flying;
+        if own.is_none()
+            && (powered
+                || airborne.is_some()
+                    && self.map.at(target).is_some_and(|c| !self.map.supported(c)))
+        {
             return Refused(Some(if self.vehicle_at(target).is_some() {
                 OtherVehicle
             } else if v.speed != 0 {
                 Moving
-            } else if self.aloft(v, data).is_some() {
+            } else if flying || !self.under_way(v) {
                 InTheAir
             } else {
                 EngineOn
@@ -419,7 +425,13 @@ impl World<'_> {
         let base = self.lowest_deck(v.id).filter(|_| v.is_upper_deck());
         let v = &base.unwrap_or(v).clone();
         for (id, offset) in seated {
-            if v.tread(&data, offset).is_none() {
+            let can_stay = self.zone_map(&v.zone).is_some_and(|map| {
+                v.position(offset).is_some_and(|at| {
+                    self.vehicle_foothold(map, v, at).is_some()
+                        || v.left_behind_a_door(&data, offset)
+                })
+            });
+            if !can_stay {
                 self.swap_floor(&v.zone, |w| w.set_down(v, id, offset))
                     .context("no such floor")??;
             }
@@ -510,6 +522,33 @@ impl World<'_> {
                 | Outcome::HandsBusy
                 | Outcome::NeedsContainer
         ) {
+            // If an action succeeded without moving off an unstandable mount
+            // (e.g. opening an adjacent door from a seat over open air), stay
+            // boarded so an unboarded player is never left without ground.
+            let stranded_on_vehicle = next.boarded_vehicle().is_none()
+                && next.active_zone() == v.zone
+                && next.vehicle(v.id).is_some_and(|car| {
+                    car.occupies(next.player)
+                        && next.vehicle_foothold(&next.map, car, next.player).is_none()
+                        && !car
+                            .mount_at(next.player)
+                            .is_some_and(|m| car.left_behind_a_door(next.parts_data(), m))
+                });
+            if stranded_on_vehicle {
+                let boardable = next.vehicle(v.id).is_some_and(|car| {
+                    car.mount_at(next.player).is_some_and(|m| {
+                        car.parts.iter().any(|p| {
+                            p.offset == m && next.parts_data().part_def(p).has_flag("BOARDABLE")
+                        })
+                    })
+                });
+                if !boardable {
+                    return Outcome::Blocked;
+                }
+                let fleet = next.fleet.as_mut().expect("enabled");
+                fleet.state.boarded = Some(v.id);
+                fleet.state.passenger_only = true;
+            }
             *self = next;
         } else {
             // Why the way was not free is still worth telling.
