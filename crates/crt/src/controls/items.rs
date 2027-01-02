@@ -82,10 +82,10 @@ pub struct ItemMenu {
     pub gun_mods: bool,
     pub sort: Sort,
     pub filter: String,
-    /// Stashed before `/` edits a selector filter so Esc restores the previous filter.
+    /// Stashed before `/` edits a filter so Esc restores the previous filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_filter: Option<String>,
-    /// Stashed selected item id before `/` edits a selector filter.
+    /// Stashed selected item id before `/` edits a filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_id: Option<u64>,
     pub editing: bool,
@@ -217,13 +217,13 @@ impl ItemMenu {
             && self.filter.chars().all(|ch| self.filter_char(ch))
             && self.previous_filter.as_deref().map_or(true, |filter| {
                 self.editing
-                    && self.selector.is_some()
+                    && self.pickup.is_none()
                     && filter.len() <= 64
                     && filter.chars().all(|ch| self.filter_char(ch))
             })
             && self
                 .previous_id
-                .map_or(true, |_| self.editing && self.selector.is_some())
+                .map_or(true, |_| self.editing && self.pickup.is_none())
             && (mode == Mode::Carried || (!self.aiming && self.count.is_none()))
             && (!self.split_drop || self.aiming && self.count.is_some() && self.selector.is_none())
             && !(self.editing && self.aiming)
@@ -733,7 +733,16 @@ impl Session<'_> {
         }
         if self.menu.editing {
             match key {
-                '.' | '/' if self.menu.selector.is_none() => self.menu.editing = false,
+                '\u{1b}' => {
+                    self.menu.editing = false;
+                    self.menu.filter = self.menu.previous_filter.take().unwrap_or_default();
+                    self.menu.id = self.menu.previous_id.take();
+                }
+                '.' | '/' if self.menu.selector.is_none() => {
+                    self.menu.editing = false;
+                    self.menu.previous_filter = None;
+                    self.menu.previous_id = None;
+                }
                 '\n' if self.menu.selector.is_some() => {
                     self.menu.editing = false;
                     self.menu.previous_filter = None;
@@ -885,11 +894,8 @@ impl Session<'_> {
                 };
             }
             ('/', pour_from) => {
-                let (previous_filter, previous_id) = if self.menu.selector.is_some() {
-                    (Some(std::mem::take(&mut self.menu.filter)), self.menu.id)
-                } else {
-                    (None, None)
-                };
+                let previous_filter = Some(std::mem::take(&mut self.menu.filter));
+                let previous_id = self.menu.id;
                 self.menu = ItemMenu {
                     pickup_at: self.menu.pickup_at,
                     selector: self.menu.selector,
@@ -1217,5 +1223,113 @@ impl Session<'_> {
             _ => bail!("expected an item selection or the menu key to cancel"),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        checkpoint,
+        client::{
+            tests::{assert_same, checkout, Table},
+            Command, Input,
+        },
+        mission::{Mission, PickupMode},
+    };
+    use crt_core::Survivor;
+
+    /// What: pressing Esc while editing `/` in the plain Nearby (`,`) or Carried
+    /// (`;`) item list cancels only the filter edit, keeps the list open, and
+    /// restores the previous filter and selected item id (including across a
+    /// mid-edit checkpoint reload), while Esc outside editing still closes the
+    /// list and confirming an empty filter clears it.
+    /// Why: issue #576 showed Esc closing the entire Nearby list and returning
+    /// to the map when cancelling a `/zzz` filter edit.
+    /// How: drive a manual-pickup water-kit survival session through `Table`
+    /// (`Input::Char`, `Command::Text`, `Input::Enter`, `Input::Esc`) and
+    /// verify both saved mid-edit state and a legacy save without
+    /// `previous_filter`.
+    #[test]
+    fn plain_item_list_filter_esc_restores_previous_filter_and_keeps_list_open() {
+        let (data, maps) = checkout();
+        let mission =
+            Mission::water_kit(data, 42, Survivor::new(data), PickupMode::Manual).unwrap();
+        let mut game = Session::new(mission);
+        let mut table = Table::new(&game);
+
+        // Open plain Nearby list (`,`), filter `bat`, confirm, and select row.
+        table.press(Input::Char(','), &mut game);
+        assert_eq!(game.mode, Mode::Nearby);
+        assert!(game.menu.selector.is_none() && game.menu.pickup.is_none());
+        table.press(Input::Char('/'), &mut game);
+        table.done(Command::Text { text: "bat".into() }, &mut game);
+        table.press(Input::Enter, &mut game);
+        assert!(!game.menu.editing);
+        assert_eq!(game.menu.filter, "bat");
+        let rows = game.menu.rows(&game.mission.world, game.mode);
+        assert!(!rows.is_empty());
+        table.press(Input::Down, &mut game);
+        let chosen = game.menu.id.expect("selected bat id");
+        assert!(rows.iter().any(|it| it.id == chosen));
+
+        // Start a non-matching edit, save and reload mid-edit, then press Esc.
+        table.press(Input::Char('/'), &mut game);
+        table.done(Command::Text { text: "zzz".into() }, &mut game);
+        assert!(game.menu.editing);
+        assert_eq!(game.menu.filter, "zzz");
+        assert!(game.menu.rows(&game.mission.world, game.mode).is_empty());
+        let bytes = checkpoint::encode(data, &game).unwrap();
+        let mut restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_same(&game, &restored, "mid-edit nearby filter");
+
+        table.press(Input::Esc, &mut restored);
+        assert_eq!(restored.mode, Mode::Nearby);
+        assert!(!restored.menu.editing);
+        assert_eq!(restored.menu.filter, "bat");
+        assert_eq!(restored.menu.id, Some(chosen));
+        assert!(restored.commands().is_empty());
+
+        // Confirming an empty edit still clears the filter, and Esc closes the list.
+        table.press(Input::Char('/'), &mut restored);
+        table.press(Input::Enter, &mut restored);
+        assert_eq!(restored.mode, Mode::Nearby);
+        assert!(!restored.menu.editing);
+        assert!(restored.menu.filter.is_empty());
+        table.press(Input::Esc, &mut restored);
+        assert_eq!(restored.mode, Mode::Move);
+
+        // Plain Carried list (`;`) follows the same edit/cancel behavior.
+        table.press(Input::Char(';'), &mut restored);
+        assert_eq!(restored.mode, Mode::Carried);
+        table.press(Input::Char('/'), &mut restored);
+        table.done(
+            Command::Text {
+                text: "keep".into(),
+            },
+            &mut restored,
+        );
+        table.press(Input::Enter, &mut restored);
+        assert_eq!(restored.menu.filter, "keep");
+        table.press(Input::Char('/'), &mut restored);
+        table.done(Command::Text { text: "zzz".into() }, &mut restored);
+        table.press(Input::Esc, &mut restored);
+        assert_eq!(restored.mode, Mode::Carried);
+        assert!(!restored.menu.editing);
+        assert_eq!(restored.menu.filter, "keep");
+
+        // Pre-fix mid-edit checkpoint without previous_filter still reloads and
+        // exits only edit mode on Esc.
+        restored.menu.editing = true;
+        restored.menu.filter = "old".into();
+        restored.menu.previous_filter = None;
+        restored.menu.previous_id = None;
+        let legacy_bytes = checkpoint::encode(data, &restored).unwrap();
+        let mut legacy = checkpoint::decode_with_maps(&legacy_bytes, data, maps).unwrap();
+        table.press(Input::Esc, &mut legacy);
+        assert_eq!(legacy.mode, Mode::Carried);
+        assert!(!legacy.menu.editing);
+        assert!(legacy.menu.filter.is_empty());
+        assert_eq!(legacy.menu.id, None);
     }
 }
