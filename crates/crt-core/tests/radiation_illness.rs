@@ -280,3 +280,107 @@ fn iodine_reduces_radiation_absorption() {
     };
     assert!(run(true) <= run(false));
 }
+
+/// What: on `Wave::CURRENT` (`gates::SM_RADIATION_SPEED`), `World::speed()`
+/// and `World::exposure_speed_penalty()` apply `radiation_stat_mods().speed`
+/// (`-0.2 * floor(rad.min(2000) / 10)`) instead of legacy `rad / 20`, while
+/// pre-`0.285.0` waves and pre-wave worlds keep legacy `rad / 20` for save
+/// replay compatibility.
+/// Why: guards issue #631 against legacy `Exposure::speed_penalty()` mis-scaling
+/// radiation speed penalties while keeping older saves reproducible.
+/// How: compare `World::speed()`, `World::exposure_speed_penalty()`, and
+/// `World::elapsed_cost(100)` across `rad = 0/37/50/150/500/1000/2000/2500` on
+/// `Wave::CURRENT`, `0.284.0`, `0.210.0`, `0.209.0`, and a pre-wave world.
+#[test]
+fn radiation_speed_penalty_uses_bn_stat_mods_on_current_wave() {
+    let cases = [
+        // (rad, bn_speed, bn_penalty, bn_walk_moves, legacy_speed, legacy_penalty)
+        (0_u16, 100_u32, 0_u32, 100_u32, 100_u32, 0_u32),
+        (37, 100, 0, 100, 99, 1),
+        (50, 99, 1, 102, 98, 2),
+        (150, 97, 3, 104, 93, 7),
+        (500, 90, 10, 112, 75, 25),
+        (1000, 80, 20, 125, 50, 50),
+        (2000, 60, 40, 167, 30, 70),
+        (2500, 60, 40, 167, 30, 70),
+    ];
+    for (rad, bn_speed, bn_penalty, bn_walk_moves, legacy_speed, legacy_penalty) in cases {
+        let cur = world(Wave::CURRENT, rad, 42);
+        let mods = cur.radiation_stat_mods();
+        assert_eq!(
+            cur.speed(),
+            100_u32.saturating_add_signed(mods.speed),
+            "Wave::CURRENT rad={rad} must match radiation_stat_mods().speed"
+        );
+        assert_eq!(cur.speed(), bn_speed, "Wave::CURRENT speed at rad={rad}");
+        assert_eq!(
+            cur.exposure_speed_penalty(),
+            bn_penalty,
+            "Wave::CURRENT exposure_speed_penalty at rad={rad}"
+        );
+        assert_eq!(
+            cur.elapsed_cost(100),
+            bn_walk_moves,
+            "Wave::CURRENT walk moves at rad={rad}"
+        );
+
+        for release in ["0.209.0", "0.210.0", "0.284.0"] {
+            let old = world(Wave::of_release(release).unwrap(), rad, 42);
+            assert_eq!(
+                old.speed(),
+                legacy_speed,
+                "release {release} must keep legacy rad/20 speed at rad={rad}"
+            );
+            assert_eq!(
+                old.exposure_speed_penalty(),
+                legacy_penalty,
+                "release {release} must keep legacy exposure_speed_penalty at rad={rad}"
+            );
+        }
+    }
+
+    // Pre-wave (legacy pre-0.207.0) world also keeps legacy rad / 20.
+    let data = catalog();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "fill_ter": "t_dirt",
+        "rows": ["...", "...", "..."],
+        "terrain": {".": "t_dirt"}
+    }))
+    .unwrap();
+    let mut pre_wave = World::new(spec.build(data).unwrap(), p(1, 1)).unwrap();
+    pre_wave.set_survivor(Survivor::new(data)).unwrap();
+    pre_wave
+        .enable_environment(Calendar::default(), 42)
+        .unwrap();
+    pre_wave.enable_radiation(500).unwrap();
+    assert_eq!(pre_wave.speed(), 75);
+    assert_eq!(pre_wave.exposure_speed_penalty(), 25);
+}
+
+/// What: on `Wave::CURRENT` (`gates::SM_RADIATION_SPEED`), `radiation_stat_mods().speed`
+/// stacks outside `Exposure`'s 70-point cap for thermal/smoke/poison/fungal exposure,
+/// whereas `0.284.0` caps radiation together with other exposure penalties at 70.
+/// Why: BN applies `irradiated` `speed_mod` independently of non-radiation exposure.
+/// How: restore snapshots with maxed smoke (600) and poison (600) plus 500 rad on
+/// `Wave::CURRENT` and `0.284.0`, and compare `exposure_speed_penalty()` and `speed()`.
+#[test]
+fn radiation_speed_penalty_applies_outside_legacy_exposure_cap() {
+    let with_exposure = |wave: Wave| {
+        let mut w = world(wave, 500, 42);
+        let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        snap["environment"]["exposure"]["smoke"] = json!(600);
+        snap["environment"]["exposure"]["poison"] = json!(600);
+        w.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+            .unwrap();
+        w
+    };
+
+    let cur = with_exposure(Wave::CURRENT);
+    assert_eq!(cur.exposure_speed_penalty(), 80);
+    // 100 - 10 (rad) - 70 (capped smoke+poison) = 20, clamped to quarter-base floor 25.
+    assert_eq!(cur.speed(), 25);
+
+    let old = with_exposure(Wave::of_release("0.284.0").unwrap());
+    assert_eq!(old.exposure_speed_penalty(), 70);
+    assert_eq!(old.speed(), 30);
+}

@@ -939,7 +939,7 @@ impl Hud {
             .then(|| {
                 injuries.map_or(0, crt_core::Injuries::speed_penalty)
                     + needs_opt.map_or(0, crt_core::Needs::speed_penalty)
-                    + exposure_opt.map_or(0, crt_core::Exposure::speed_penalty)
+                    + world.exposure_speed_penalty()
             })
             .filter(|&p| p > 0);
         let safe_mode = world
@@ -2482,10 +2482,9 @@ fn build_character_sheet(
 
     let injuries = world.injuries();
     let needs_opt = world.needs();
-    let exposure_opt = world.exposure();
     let speed_penalty = injuries.map_or(0, crt_core::Injuries::speed_penalty)
         + needs_opt.map_or(0, crt_core::Needs::speed_penalty)
-        + exposure_opt.map_or(0, crt_core::Exposure::speed_penalty);
+        + world.exposure_speed_penalty();
     let speed = SpeedSheet {
         move_cost: world.movement_cost(MOVES_PER_TURN, false, world.is_running()),
         current_speed: world.speed(),

@@ -53,13 +53,26 @@ impl Exposure {
         Ok(())
     }
     pub fn speed_penalty(&self) -> u32 {
+        self.speed_penalty_with_radiation(true)
+    }
+
+    pub(in crate::world) fn speed_penalty_without_radiation(&self) -> u32 {
+        self.speed_penalty_with_radiation(false)
+    }
+
+    fn speed_penalty_with_radiation(&self, include_radiation: bool) -> u32 {
         let thermal = self.regional_penalty().unwrap_or_else(|| {
             u32::from(self.body_temp_centi_c.abs_diff(3700)).saturating_sub(100) / 10
         });
+        let radiation = if include_radiation {
+            u32::from(self.radiation) / 20
+        } else {
+            0
+        };
         (thermal
             + u32::from(self.smoke) / 20
             + u32::from(self.poison) / 10
-            + u32::from(self.radiation) / 20
+            + radiation
             + u32::from(self.fungal_penalty))
         .min(70)
     }
@@ -213,6 +226,22 @@ impl World<'_> {
     pub(super) fn breathing_guard(&self) -> (u16, u16, bool) {
         let gear = self.climate_gear();
         (gear.mouth, gear.eyes, gear.gas_proof)
+    }
+
+    /// Total speed penalty from exposure (thermal, smoke, poison, fungal, and
+    /// radiation). Under [`crate::gates::SM_RADIATION_SPEED`] radiation uses
+    /// BN's `irradiated` scaling from [`Self::radiation_stat_mods`] outside the
+    /// 70-point legacy exposure cap; earlier waves keep legacy `rad / 20`.
+    pub fn exposure_speed_penalty(&self) -> u32 {
+        let Some(exposure) = self.exposure() else {
+            return 0;
+        };
+        if self.in_wave(crate::gates::SM_RADIATION_SPEED) {
+            exposure.speed_penalty_without_radiation()
+                + self.radiation_stat_mods().speed.min(0).unsigned_abs()
+        } else {
+            exposure.speed_penalty()
+        }
     }
 
     /// Use the same protection for the report, the weather panel and the next breath.

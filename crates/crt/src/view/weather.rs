@@ -543,10 +543,9 @@ impl View {
                 tr("젖음", "Wet"),
                 body.wetness,
                 tr("속도", "Speed"),
-                if body.speed_penalty() == 0 {
-                    "0".to_owned()
-                } else {
-                    format!("−{}", body.speed_penalty())
+                match world.exposure_speed_penalty() {
+                    0 => "0".to_owned(),
+                    penalty => format!("−{penalty}"),
                 }
             )),
             line(&format!(
