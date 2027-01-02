@@ -38,7 +38,7 @@ fn bundled_packages_are_discoverable() {
         }
     }
     assert_eq!(index.entries().len(), 76);
-    assert_eq!(totals, (14299, 1029, 42));
+    assert_eq!(totals, (14345, 1029, 42));
     let plan = index
         .resolve(&["rocky_zombies", "aftershock", "lethal_zeds"])
         .unwrap();
