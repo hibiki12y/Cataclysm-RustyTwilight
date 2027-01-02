@@ -202,3 +202,108 @@ fn every_page_fits_every_screen() {
         }
     }
 }
+
+/// World Mods keybinding hints must show every shortcut without mid-phrase
+/// truncation at 56x21, intermediate widths, and 80x24 across Korean, English,
+/// and non-Korean loaded locales (`ja_JP`).
+#[test]
+fn world_mods_hints_fit_without_truncation() {
+    use crate::view::{MIN_COLS, MIN_ROWS};
+
+    let index = index();
+    let ja = crate::translate::Tongue::from_po(
+        "ja_JP",
+        "msgid \"\"\nmsgstr \"\"\n\
+         \"Content-Type: text/plain; charset=UTF-8\\n\"\n\
+         \"Content-Transfer-Encoding: 8bit\\n\"\n\
+         \"Plural-Forms: nplurals=1; plural=0;\\n\"\n",
+    );
+    assert_eq!(ja.locale().id, "ja_JP");
+
+    let inner = |row: &str, cols: usize| -> String {
+        assert_eq!(row.width(), cols, "{row:?}");
+        assert!(row.starts_with('│') && row.ends_with('│'), "{row:?}");
+        row.trim_start_matches('│')
+            .trim_end_matches('│')
+            .trim()
+            .to_owned()
+    };
+
+    for language in [Language::Ko, Language::En, ja] {
+        let pages = Pages::new(&index, WorldSetup::default(), language, || 0);
+        let ko = language.korean();
+        let full = if ko {
+            [
+                "[Shift+Tab/Tab] = 메인탭 바꾸기",
+                "[←/→] = 목록 바꾸기",
+                "[</>] = 모드 목록 탭 바꾸기",
+                "[Enter] = 활성화 / 비활성화",
+                "[?] = 단축키",
+            ]
+        } else {
+            [
+                "[Shift+Tab/Tab] = switch Main-Tab",
+                "[←/→] = switch lists",
+                "[</>] = switch Mod List Tab",
+                "[Enter] = activate / deactivate",
+                "[?] = keybindings",
+            ]
+        };
+        let compact = if ko {
+            [
+                "[Shift+Tab/Tab] = 메인탭",
+                "[←/→] = 목록",
+                "[</>] = 모드탭",
+                "[Enter] = 활성/비활성",
+                "[?] = 단축키",
+            ]
+        } else {
+            [
+                "[Shift+Tab/Tab] = main tab",
+                "[←/→] = lists",
+                "[</>] = mod tab",
+                "[Enter] = toggle",
+                "[?] = keybindings",
+            ]
+        };
+
+        for cols in usize::from(MIN_COLS)..=80 {
+            let rows = if cols == 80 {
+                24
+            } else {
+                usize::from(MIN_ROWS)
+            };
+            let screen = pages.draw(cols, rows).text(false);
+            let lines: Vec<_> = screen.lines().collect();
+            let first = inner(lines[rows - 7], cols);
+            let second = inner(lines[rows - 6], cols);
+            let joined = format!("{first} {second}");
+            let has_all = |expected: &[&str; 5]| expected.iter().all(|h| joined.contains(h));
+            assert!(
+                has_all(&full) || has_all(&compact),
+                "{language:?} {cols}x{rows}: truncated hints in {first:?} / {second:?}"
+            );
+            if cols == usize::from(MIN_COLS) {
+                let (want_first, want_second) = if ko {
+                    (
+                        "[Shift+Tab/Tab] = 메인탭  [←/→] = 목록",
+                        "[</>] = 모드탭  [Enter] = 활성/비활성  [?] = 단축키",
+                    )
+                } else {
+                    (
+                        "[Shift+Tab/Tab] = main tab  [←/→] = lists",
+                        "[</>] = mod tab  [Enter] = toggle  [?] = keybindings",
+                    )
+                };
+                assert_eq!(first, want_first, "{language:?} 56x21 row 1");
+                assert_eq!(second, want_second, "{language:?} 56x21 row 2");
+            }
+            if cols == 80 {
+                assert!(
+                    has_all(&full),
+                    "{language:?} 80x24 should keep full hints: {first:?} / {second:?}"
+                );
+            }
+        }
+    }
+}
