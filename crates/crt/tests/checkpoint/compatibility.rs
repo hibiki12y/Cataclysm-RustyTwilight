@@ -1484,8 +1484,9 @@ fn radiation_scans_resume_with_the_physical_cell_and_initial_body_dose() {
     let g = crt.replay(&["--import-bn-world", path, "--replay", "#g", "--save", SAVE]);
     assert_eq!(g["radiation"]["reading"]["level"], 88);
     assert_eq!(g["radiation"]["reading"]["spent"], 1);
-    // This survivor moves at speed 99. Each handheld reading costs 102.
-    assert_eq!(g["elapsed_moves"], 102);
+    // Under BN's `irradiated` effect, 37 rad applies no speed penalty (speed 100).
+    // Each handheld reading costs 100 moves.
+    assert_eq!(g["elapsed_moves"], 100);
     assert_eq!(fs::read_to_string(crt.dir.join(path)).unwrap(), bytes);
     fs::remove_dir_all(dir).unwrap();
     // The ground scan saved the open weather panel. Continue in it.
@@ -1494,7 +1495,7 @@ fn radiation_scans_resume_with_the_physical_cell_and_initial_body_dose() {
     assert_eq!(s["radiation"]["reading"]["items"], 1);
     assert!(s["radiation"]["meter_cost"].is_null());
     let b = crt.replay(&["--load", SAVE, "--replay", "#b#", "--save", SAVE]);
-    assert_eq!(b["elapsed_moves"], 204);
+    assert_eq!(b["elapsed_moves"], 200);
     assert_eq!(b["powers"]["power_j"], 0);
     assert_eq!(b["radiation"]["reading"]["scan"], "implant");
     assert_eq!(b, all);

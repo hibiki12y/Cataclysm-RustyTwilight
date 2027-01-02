@@ -436,6 +436,7 @@ pub const SM_NO_THIRST: u16 = 27; // NO_THIRST and M_DEPENDENT reset thirst to 0
 pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
+pub const SM_RADIATION_SPEED: u16 = OPEN; // #631 apply BN irradiated speed penalty instead of legacy rad/20
 pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
 pub const SKILL_BOOST_MOD: u16 = 30; // #223 StatsThroughSkills skill_boost records
 pub const SM_READING_LIGHT: u16 = 13; // avatar::get_book_reader and time_to_read ask for light
