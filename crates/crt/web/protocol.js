@@ -1449,6 +1449,48 @@ function directionKey(key, projection = 'square', driving = false) {
   return direction ? press(direction) : null;
 }
 
+function hasMoveChoicePrompt(snapshot) {
+  const rows = snapshot?.actions;
+  return Array.isArray(rows) && rows.length > 0 && rows.every(row =>
+    row?.pick?.cmd === 'key' && typeof row.key === 'string' &&
+    row.key.length === 1 && row.key !== '$' && row.key === row.pick.key);
+}
+
+// Local map movement and direction prompts outside scenario worlds share the
+// same isometric screen axes as scenarioKey, while driving, overmap, menus,
+// lists, text entry and direct answer prompts keep their own axes.
+function rotatesLocalDirection(snapshot) {
+  if (!snapshot || snapshot.editing || snapshot.question || snapshot.status?.slots?.selected != null) {
+    return false;
+  }
+  const { mode, map } = snapshot;
+  if (mode === 'move') {
+    return Boolean(
+      map &&
+        !snapshot.list &&
+        !snapshot.hud?.finished &&
+        snapshot.hud?.pace?.by !== 'driving' &&
+        !snapshot.status?.vehicle?.driving &&
+        !hasMoveChoicePrompt(snapshot),
+    );
+  }
+  if (mode === 'aim' || mode === 'open' || mode === 'close' || mode === 'reach') {
+    return map !== false;
+  }
+  if (mode === 'panel') return Boolean(map);
+  if (mode === 'homestead') {
+    return Boolean(
+      snapshot.construction?.placing ||
+        snapshot.actions?.some(row => /^[1-46-9]$/.test(row?.key)),
+    );
+  }
+  if ((mode === 'carried' || mode === 'nearby') && !snapshot.scrollable && !snapshot.item_action) {
+    return snapshot.actions?.length === 8 &&
+      snapshot.actions.every(row => /^[1-46-9]$/.test(row?.key));
+  }
+  return false;
+}
+
 /** BN names a visible key that has no action, and where to see the keys. */
 function unknownKey(key) {
   // The backquote opens the Lua console of BN, which no browser has.
@@ -2381,6 +2423,15 @@ export function translateDomKey(event, snapshot, opts = {}) {
       return command({ cmd: 'action', id: BN_KEYS.get(effectiveKey) });
     }
     if (Object.hasOwn(BN_IDLE_KEY_MAP, effectiveKey)) return character(BN_IDLE_KEY_MAP[effectiveKey]);
+  }
+
+  if (
+    keymap === 'bn' &&
+    opts?.projection === 'isometric' &&
+    Object.hasOwn(MAP_DIGITS, effectiveKey) &&
+    rotatesLocalDirection(snapshot)
+  ) {
+    return character(worldDigit(effectiveKey, opts.projection));
   }
 
   const input = domKeyToInput({ key: effectiveKey, code: event.code });
