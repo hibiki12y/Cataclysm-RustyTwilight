@@ -35,10 +35,11 @@ pub enum MonsterCondition {
     Poisoned,
     BadlyPoisoned,
     Zapped,
+    Emp,
 }
 
 impl MonsterCondition {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Blind,
         Self::Deaf,
         Self::Paralyzed,
@@ -47,6 +48,7 @@ impl MonsterCondition {
         Self::Poisoned,
         Self::BadlyPoisoned,
         Self::Zapped,
+        Self::Emp,
     ];
 
     /// The BN effect id.
@@ -60,6 +62,7 @@ impl MonsterCondition {
             Self::Poisoned => "poison",
             Self::BadlyPoisoned => "badpoison",
             Self::Zapped => "zapped",
+            Self::Emp => "emp",
         }
     }
 
@@ -172,12 +175,13 @@ pub(super) struct Conditions {
     rules: u64,
 }
 
-/// Earlier saves never recorded the shock effect. Only a monster that
-/// currently carries it extends the existing condition fingerprint.
-fn rules_hash(data: &Catalog, zapped: bool) -> Result<u64> {
+/// Earlier saves never recorded later conditions (`Zapped`, `Emp`). Only a
+/// monster that currently carries one extends the existing condition fingerprint.
+fn rules_hash(data: &Catalog, zapped: bool, emp: bool) -> Result<u64> {
     let mut hash = Fingerprint::new();
     for kind in MonsterCondition::ALL {
-        if kind == MonsterCondition::Zapped && !zapped {
+        if (kind == MonsterCondition::Zapped && !zapped) || (kind == MonsterCondition::Emp && !emp)
+        {
             continue;
         }
         let rule = data.effect_rule(kind.effect());
@@ -211,7 +215,10 @@ impl ImportedConditions {
     ) -> Result<bool> {
         let Some(kind) = MonsterCondition::ALL.into_iter().find(|k| {
             k.effect() == id
-                && !matches!(k, MonsterCondition::Blind | MonsterCondition::Zapped)
+                && !matches!(
+                    k,
+                    MonsterCondition::Blind | MonsterCondition::Zapped | MonsterCondition::Emp
+                )
                 && !k.venom()
         }) else {
             return Ok(false);
@@ -243,7 +250,10 @@ impl ImportedConditions {
         let mut rows = BTreeMap::new();
         for (&kind, &(seconds, level)) in &self.rows {
             ensure!(
-                !matches!(kind, MonsterCondition::Blind | MonsterCondition::Zapped),
+                !matches!(
+                    kind,
+                    MonsterCondition::Blind | MonsterCondition::Zapped | MonsterCondition::Emp
+                ),
                 "invalid monster condition"
             );
             check(data, kind, seconds, level)?;
@@ -263,7 +273,7 @@ impl ImportedConditions {
             tied: self.tied,
             tied_item: None,
             owes: false,
-            rules: rules_hash(data, false)?,
+            rules: rules_hash(data, false, false)?,
         }));
         Ok(())
     }
@@ -293,7 +303,11 @@ impl Slot for Conditions {
         ensure!(
             (self.tied.is_some() || self.owes || !self.rows.is_empty())
                 && self.rules
-                    == rules_hash(data, self.rows.contains_key(&MonsterCondition::Zapped))?
+                    == rules_hash(
+                        data,
+                        self.rows.contains_key(&MonsterCondition::Zapped),
+                        self.rows.contains_key(&MonsterCondition::Emp),
+                    )?
                 && self.tied_item.as_ref().map_or(true, |id| {
                     world.in_wave(gates::COMBAT_DISABLING_AMMO)
                         && self.tied.is_some()
@@ -315,6 +329,10 @@ impl Slot for Conditions {
             check(data, kind, seconds, row.level)?;
             ensure!(
                 !kind.venom() || world.in_wave(gates::COMBAT_CONTACT_ATTACKS),
+                "invalid monster condition"
+            );
+            ensure!(
+                kind != MonsterCondition::Emp || world.in_wave(gates::COMBAT_EMP_ELECTRIC_FIELD),
                 "invalid monster condition"
             );
         }
@@ -382,7 +400,7 @@ impl Monster<'_> {
         self.disabled_until() > now || self.bound().is_some()
     }
 
-    pub(super) fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
+    pub(in crate::world) fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
         self.condition_state()
             .and_then(|c| c.rows.get(&kind))
             .is_some_and(|r| r.active(kind, now))
@@ -575,7 +593,7 @@ impl World<'_> {
             MonsterCondition::Zapped => self
                 .monster_defenses(m)
                 .is_some_and(|c| c.immune(DamageType::Electric)),
-            MonsterCondition::Slimed => false,
+            MonsterCondition::Slimed | MonsterCondition::Emp => false,
         }
     }
 
@@ -601,6 +619,10 @@ impl World<'_> {
             kind != MonsterCondition::Zapped || self.has_bionic("bio_shock"),
             "missing electroshock unit"
         );
+        ensure!(
+            kind != MonsterCondition::Emp || self.in_wave(gates::COMBAT_EMP_ELECTRIC_FIELD),
+            "EMP condition requires its rule wave"
+        );
         let data = self.map.catalog();
         let rule = data
             .effect_rule(kind.effect())
@@ -624,7 +646,12 @@ impl World<'_> {
             });
         let (seconds, level) = rule.dose(prior, seconds, level);
         let zapped = MonsterCondition::Zapped;
-        let rules = rules_hash(data, kind == zapped || m.has_state(zapped, now))?;
+        let emp = MonsterCondition::Emp;
+        let rules = rules_hash(
+            data,
+            kind == zapped || m.has_state(zapped, now),
+            kind == emp || m.has_state(emp, now),
+        )?;
         let m = &mut self.zombies[index];
         let state = m
             .timers
@@ -656,10 +683,15 @@ impl World<'_> {
     pub fn bind_monster(&mut self, slot: usize, binding: Binding) -> Result<DoseOutcome> {
         self.require_monster_states()?;
         let index = self.monster_index(slot).context("no such monster")?;
-        let zapped = self.zombies[index]
+        let (zapped, emp) = self.zombies[index]
             .condition_state()
-            .is_some_and(|state| state.rows.contains_key(&MonsterCondition::Zapped));
-        let rules = rules_hash(self.map.catalog(), zapped)?;
+            .map_or((false, false), |state| {
+                (
+                    state.rows.contains_key(&MonsterCondition::Zapped),
+                    state.rows.contains_key(&MonsterCondition::Emp),
+                )
+            });
+        let rules = rules_hash(self.map.catalog(), zapped, emp)?;
         // BN ties a friendly creature too, and it keeps still.
         if self.ridden_slot() == Some(slot) {
             return Ok(DoseOutcome::Immune);
@@ -740,8 +772,13 @@ impl World<'_> {
             state.owes &= owing;
             if state.rows.is_empty() && state.tied.is_none() && !state.owes {
                 *slot = None;
-            } else if removed.contains(&"zapped") {
-                state.rules = rules_hash(self.map.catalog(), false).expect("validated conditions");
+            } else if removed.contains(&"zapped") || removed.contains(&"emp") {
+                state.rules = rules_hash(
+                    self.map.catalog(),
+                    state.rows.contains_key(&MonsterCondition::Zapped),
+                    state.rows.contains_key(&MonsterCondition::Emp),
+                )
+                .expect("validated conditions");
             }
         }
         if !removed.is_empty() {
