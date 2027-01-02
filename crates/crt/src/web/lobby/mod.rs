@@ -580,12 +580,17 @@ fn handle_request(
                 return;
             }
             if let Some(revoked) = auth.logout(&req) {
-                for room in [tutorial_room(&revoked.user), revoked.user] {
+                let mut has_room = false;
+                for room in [tutorial_room(&revoked.user), revoked.user.clone()] {
                     if let Some(room_tx) = lobby.room_sender(&room, None) {
+                        has_room = true;
                         let _ = room_tx.try_send(RoomEvent::RevokeSession {
                             session_token: revoked.token.clone(),
                         });
                     }
+                }
+                if !has_room {
+                    ctx.packs.release(&revoked.user);
                 }
             }
             let cookie = auth.clear_cookie_header();
