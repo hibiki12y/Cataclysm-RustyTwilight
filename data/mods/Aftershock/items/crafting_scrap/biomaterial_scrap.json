@@ -18,7 +18,7 @@
   {
     "type": "GENERIC",
     "id": "afs_biomaterial_3",
-    "copy-from": "afs_scrap_1",
+    "copy-from": "afs_scrap_3",
     "name": { "str_sp": "artificial muscle fibers" },
     "description": "Lab grown or bioprinted muscle fibers, much denser and with higher performance ratios than baseline human muscles.",
     "looks_like": "scrap"

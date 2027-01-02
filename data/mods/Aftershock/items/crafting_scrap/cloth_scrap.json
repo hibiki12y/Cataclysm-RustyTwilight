@@ -1,6 +1,30 @@
 [
   {
     "type": "GENERIC",
+    "id": "afs_cloth_1",
+    "copy-from": "afs_scrap_1",
+    "name": { "str": "e-textile swatch", "str_pl": "e-textile swatches" },
+    "description": "A square of flexible fabric threaded with micro-conductive filaments and cheap embedded sensors.",
+    "looks_like": "rag"
+  },
+  {
+    "type": "GENERIC",
+    "id": "afs_cloth_2",
+    "copy-from": "afs_scrap_2",
+    "name": { "str": "monofilament silk swatch", "str_pl": "monofilament silk swatches" },
+    "description": "A gossamer strip of ultra-tensile synthetic silk, razor-resistant yet almost weightless.",
+    "looks_like": "rag"
+  },
+  {
+    "type": "GENERIC",
+    "id": "afs_cloth_3",
+    "copy-from": "afs_scrap_3",
+    "name": { "str": "graphene weave sheet" },
+    "description": "A lustrous black sheet of atomically layered carbon weave, balancing extreme tensile strength with thermal conductivity.",
+    "looks_like": "rag"
+  },
+  {
+    "type": "GENERIC",
     "id": "afs_cloth_4",
     "copy-from": "afs_scrap_4",
     "name": { "str": "woven metamaterial sheet" },
