@@ -195,6 +195,12 @@ let role = requestedRole;
 let prefs = loadPreferences(getSafeStorage(window), role);
 /** @type {string} */
 let activeLang = prefs.language ?? 'ko';
+/**
+ * Non-Korean locale remembered for F2 toggling (mirrors terminal `Tongues::other`).
+ * Null until a non-Korean starting or selected locale is seen; falls back to `'en'`.
+ * @type {string | null}
+ */
+let otherLang = isKorean(activeLang) ? null : activeLang;
 document.documentElement.lang = htmlLangTag(activeLang);
 if (prefs.colors) showColors(prefs.colors, document.documentElement.style);
 if (els.appShell) {
@@ -1329,6 +1335,13 @@ function followPictures() {
   }
 }
 
+function rememberNonKoreanLanguage(lang) {
+  const normalized = normalizeLocale(lang);
+  if (normalized && !isKorean(normalized)) {
+    otherLang = normalized;
+  }
+}
+
 /**
  * Switches display language for this connection (supports all 13 BN locales).
  * @param {string} nextLang
@@ -1336,6 +1349,7 @@ function followPictures() {
 function setLanguage(nextLang) {
   const normalized = normalizeLocale(nextLang);
   if (!normalized) return;
+  rememberNonKoreanLanguage(normalized);
   activeLang = normalized;
   prefs.language = activeLang;
   document.documentElement.lang = htmlLangTag(activeLang);
@@ -1525,7 +1539,7 @@ function showPlayerConflictBanner() {
 }
 
 function toggleLanguage() {
-  setLanguage(isKorean(activeLang) ? 'en' : 'ko');
+  setLanguage(isKorean(activeLang) ? (otherLang ?? 'en') : 'ko');
 }
 
 function toggleCamera() {
@@ -1766,6 +1780,11 @@ function handleServerMessage(msg) {
       renderer.resetMemory();
       mapRenderForced = true;
       activeLang = resolveInitialLanguage(prefs, msg.snapshot?.language);
+      if (!isKorean(activeLang)) {
+        otherLang = activeLang;
+      } else if (otherLang === null) {
+        rememberNonKoreanLanguage(msg.snapshot?.language);
+      }
       document.documentElement.lang = htmlLangTag(activeLang);
       applySnapshot(msg.snapshot, null);
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
@@ -2060,12 +2079,13 @@ function connect() {
         }
         if (res.ok) {
           const st = await res.json();
-          if (prefs.language === null) {
-            const srvLang = normalizeLocale(st?.lang);
-            if (srvLang) {
-              activeLang = srvLang;
-              document.documentElement.lang = htmlLangTag(activeLang);
-            }
+          const srvLang = normalizeLocale(st?.lang);
+          if (prefs.language === null && srvLang) {
+            activeLang = srvLang;
+            rememberNonKoreanLanguage(activeLang);
+            document.documentElement.lang = htmlLangTag(activeLang);
+          } else if (otherLang === null && srvLang) {
+            rememberNonKoreanLanguage(srvLang);
           }
           if (!opened && requestedRole === 'player' && st?.player_connected === true) {
             playerConflict = true;

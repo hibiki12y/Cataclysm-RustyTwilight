@@ -1,6 +1,7 @@
 /** The setup of a new world, which comes before its survivor as in BN. It
  * edits a choice in the browser. The server loads the mods at the end. */
 import { box, button, field, input, make, span } from './creation.js';
+import { htmlLangTag, isKorean, normalizeLocale } from './protocol.js';
 import {
   MOD_TABS, addMod, blockedMod, changedOptions, conflictsWith, creationRules, fixedOption, indexMods, isPlainWorld, listMods, loadMods,
   modCount, modTitle, moveMod, nameProblem, needsOf, newWorld, optionValue, parseOption, putWorld, readWorlds, removeMod, restoreWorld,
@@ -25,7 +26,8 @@ async function loadIndex() {
 
 /** One of BN's names for a world, from the server. */
 async function randomName(lang, signal) {
-  const response = await fetch('/api/lobby/world-name?lang=' + lang, { credentials: 'same-origin', redirect: 'error', signal });
+  const queryLang = isKorean(lang) ? 'ko' : 'en';
+  const response = await fetch('/api/lobby/world-name?lang=' + queryLang, { credentials: 'same-origin', redirect: 'error', signal });
   if (!response.ok) throw new Error('name');
   return (await response.json()).name;
 }
@@ -52,14 +54,18 @@ export class WorldMaker {
 
   get isOpen() { return this.dialog.open; }
   get busy() { return Boolean(this.loading); }
-  tr(ko, en) { return this.lang === 'ko' ? ko : en; }
-  label(row) { return row[this.lang === 'ko' ? 1 : 2]; }
+  get uiLang() { return isKorean(this.lang) ? 'ko' : 'en'; }
+  text(map) { return map?.[this.lang] ?? map?.[this.uiLang]; }
+  tr(ko, en) { return isKorean(this.lang) ? ko : en; }
+  label(row) { return row[isKorean(this.lang) ? 1 : 2]; }
 
   /** `user` is the id of the account, or null for a guest. `resume` goes on
    * to the character at once, after a sign-in for example. `draft` says that a
    * character waits, which a player must not lose by accident. */
   async open({ lang, user = null, choice = null, resume = false, draft = false }) {
-    this.lang = lang;
+    const normalized = normalizeLocale(lang) ?? 'ko';
+    this.lang = normalized;
+    this.otherLang = isKorean(normalized) ? 'en' : normalized;
     this.user = user;
     this.draft = draft;
     this.leaving = false;
@@ -153,7 +159,8 @@ export class WorldMaker {
     const title = make('h1', '', t('월드 생성', 'World creation'));
     title.id = 'wd-title';
     this.identity = box('cg-identity');
-    this.locale = button(this.lang === 'ko' ? 'F2  EN' : 'F2  KO', () => this.switchLanguage(), 'cg-link', 'wd-language');
+    const nextLang = isKorean(this.lang) ? (this.otherLang ?? 'en') : 'ko';
+    this.locale = button('F2  ' + htmlLangTag(nextLang).toUpperCase(), () => this.switchLanguage(), 'cg-link', 'wd-language');
     this.quit = button(t('닫기', 'Close'), () => this.leave(), 'cg-link', 'wd-close');
     this.quit.prepend(span('[Esc] ', 'cg-key'));
     const top = box('cg-top', span('@', 'cg-mark'), title, this.identity, this.locale, this.quit);
@@ -271,7 +278,10 @@ export class WorldMaker {
 
   switchLanguage() {
     if (!this.tabs?.isConnected) return;
-    this.lang = this.lang === 'ko' ? 'en' : 'ko';
+    const current = normalizeLocale(this.lang) ?? 'ko';
+    const other = isKorean(current) ? (this.otherLang ?? 'en') : current;
+    this.otherLang = other;
+    this.lang = isKorean(current) ? other : 'ko';
     this.onLanguage?.(this.lang);
     this.notice = '';
     this.optionError = null;
@@ -298,7 +308,7 @@ export class WorldMaker {
         ? t(`다른 모드를 먼저 불러오고 있습니다. 앞에 ${this.ahead}개가 있습니다.`, `Other mods load first. ${this.ahead} before yours.`)
         : t('모드를 불러오는 중입니다. 잠시 기다리세요…', 'Loading your mods. This takes a moment…');
     } else if (this.problem) {
-      message = worldError(this.problem, this.lang) ??
+      message = worldError(this.problem, this.uiLang) ??
         t('서버에 연결할 수 없습니다. 다시 시도하세요.', 'Cannot reach the server. Please try again.');
     }
     this.feedback.hidden = !message;
@@ -407,7 +417,7 @@ export class WorldMaker {
     const nodes = [];
     let category = null;
     for (const mod of rows) {
-      const name = mod.category_name?.[this.lang] ?? this.tr('없는 모드', 'MISSING MODS');
+      const name = this.text(mod.category_name) ?? this.tr('없는 모드', 'MISSING MODS');
       if (name !== category) {
         category = name;
         nodes.push(make('div', 'wd-group', name));
@@ -435,12 +445,12 @@ export class WorldMaker {
     const pick = button('', () => this.point(side, id), 'cg-pick');
     pick.tabIndex = current ? 0 : -1;
     pick.append(span(current && active ? '»' : side === 'all' && chosen ? '◆' : ' ', 'cg-marker'),
-      span((mod.name?.[this.lang] ?? 'N/A') + (mod.obsolete ? ' *' : ''), 'cg-label'));
+      span((this.text(mod.name) ?? 'N/A') + (mod.obsolete ? ' *' : ''), 'cg-label'));
     if (side === 'all' && chosen) pick.append(span(t('적용', 'Active'), 'cg-hint'));
     row.append(pick);
     const act = (text, name, action, off = false) => {
       const control = button(text, action, 'cg-adjust');
-      control.setAttribute('aria-label', (mod.name?.[this.lang] ?? id) + ' ' + name);
+      control.setAttribute('aria-label', (this.text(mod.name) ?? id) + ' ' + name);
       control.title = name;
       control.disabled = off;
       control.tabIndex = current ? 0 : -1;
@@ -544,7 +554,7 @@ export class WorldMaker {
     this.status();
   }
 
-  names(ids) { return ids.map((id) => this.index.mods.get(id)?.name[this.lang] ?? id).join(', '); }
+  names(ids) { return ids.map((id) => this.text(this.index.mods.get(id)?.name) ?? id).join(', '); }
 
   toggle(id) {
     const list = this.world.mods;
@@ -556,7 +566,7 @@ export class WorldMaker {
     const next = chosen ? removeMod(this.index, list, id) : old ? {
       error: { ko: '폐기된 모드는 새 월드에 넣을 수 없습니다.', en: 'A new world cannot use an obsolete mod.' },
     } : addMod(this.index, list, id);
-    if (next.error) return this.say(next.error[this.lang], true);
+    if (next.error) return this.say(this.text(next.error), true);
     this.world.mods = next.list;
     const others = (next.added ?? next.removed).filter((other) => other !== id);
     if (chosen && this.side === 'order') {
@@ -576,7 +586,7 @@ export class WorldMaker {
     const next = moveMod(this.index, this.world.mods, id, by);
     if (next.list) this.world.mods = next.list;
     this.renderMods();
-    this.say(next.error?.[this.lang] ?? '', true);
+    this.say(this.text(next.error) ?? '', true);
     this.focusRow();
   }
 
@@ -586,20 +596,20 @@ export class WorldMaker {
     this.right.scrollTop = 0;
     this.right.replaceChildren();
     if (!mod) return;
-    const title = make('h2', 'cg-detail-title', mod.name[this.lang]);
+    const title = make('h2', 'cg-detail-title', this.text(mod.name));
     title.append(span(' [' + mod.id + ']', 'cg-count'));
     this.right.append(title);
     const chosen = this.world.mods.includes(mod.id);
     const warn = (text, css = 'cg-bad') => this.right.append(make('p', 'wd-note ' + css, text));
     const blocked = blockedMod(this.index, mod.id);
     if (mod.obsolete) warn(t('폐기된 모드입니다. 새 월드에는 넣을 수 없습니다.', 'This mod is obsolete. A new world cannot use it.'));
-    else if (blocked) warn(blocked[this.lang]);
-    else if (mod.lacks) warn(mod.lacks[this.lang], 'cg-cost');
-    this.right.append(make('p', 'cg-copy', mod.description[this.lang]));
+    else if (blocked) warn(this.text(blocked));
+    else if (mod.lacks) warn(this.text(mod.lacks), 'cg-cost');
+    this.right.append(make('p', 'cg-copy', this.text(mod.description)));
     const detail = (label, text, css = '') => {
       if (text) this.right.append(box('cg-detail', span(label, 'cg-sub'), span(text, css)));
     };
-    const titles = (ids) => ids.map((id) => modTitle(this.index, id, this.lang)).join(', ');
+    const titles = (ids) => ids.map((id) => modTitle(this.index, id, this.uiLang)).join(', ');
     detail(t('필요한 모드', 'Dependencies'), titles(needsOf(this.index, mod.id).filter((id) => !this.index.mods.get(id)?.core)));
     const others = conflictsWith(this.index, mod.id, [...this.index.mods.keys()]);
     const now = others.some((id) => this.world.mods.includes(id));
@@ -772,15 +782,15 @@ export class WorldMaker {
       pick.tabIndex = current ? 0 : -1;
       if (title) {
         pick.setAttribute('aria-expanded', String(Boolean(entry.open)));
-        pick.append(span(entry.open ? '[-]' : '[+]', 'cg-marker wd-fold'), span(title.name[this.lang], 'cg-label'));
+        pick.append(span(entry.open ? '[-]' : '[+]', 'cg-marker wd-fold'), span(this.text(title.name), 'cg-label'));
       } else {
         const fixed = fixedOption(this.index, this.world, id);
         const value = optionValue(this.index, this.world, id);
         const other = !fixed && Object.hasOwn(this.world.options, id);
         row.classList.toggle('is-picked', other);
         row.classList.toggle('is-off', this.idle(option));
-        pick.append(span(current ? '»' : other ? '◆' : ' ', 'cg-marker'), span(option.name[this.lang], 'cg-label'));
-        const show = span(showOption(option, value, this.lang), 'wd-value');
+        pick.append(span(current ? '»' : other ? '◆' : ' ', 'cg-marker'), span(this.text(option.name), 'cg-label'));
+        const show = span(showOption(option, value, this.uiLang), 'wd-value');
         if (fixed) pick.append(span(t('모드 고정', 'Set by mod'), 'cg-hint'), show);
         else {
           const act = (text, name, by) => {
@@ -789,12 +799,12 @@ export class WorldMaker {
               this.change(id, stepOption(option, value, by));
             }, 'cg-adjust');
             control.tabIndex = -1;
-            control.setAttribute('aria-label', option.name[this.lang] + ' ' + name);
+            control.setAttribute('aria-label', this.text(option.name) + ' ' + name);
             return control;
           };
           row.append(pick, act('‹', t('이전 값', 'previous value'), -1), show, act('›', t('다음 값', 'next value'), 1));
         }
-        pick.setAttribute('aria-label', option.name[this.lang] + ': ' + showOption(option, value, this.lang));
+        pick.setAttribute('aria-label', this.text(option.name) + ': ' + showOption(option, value, this.uiLang));
       }
       if (!pick.parentNode) row.append(pick);
       nodes.push(row);
@@ -840,8 +850,8 @@ export class WorldMaker {
     const { title } = this.optionRows().find((row) => row.id === id) ?? {};
     this.right.replaceChildren();
     if (!option && !title) return;
-    this.right.append(make('h2', 'cg-detail-title', (option ?? title).name[this.lang]));
-    this.right.append(make('p', 'cg-copy', (option ?? title).description[this.lang]));
+    this.right.append(make('h2', 'cg-detail-title', this.text((option ?? title).name)));
+    this.right.append(make('p', 'cg-copy', this.text((option ?? title).description)));
     if (!option) return;
     const { kind } = option;
     const fixed = fixedOption(this.index, this.world, id);
@@ -874,9 +884,9 @@ export class WorldMaker {
       const syncRow = () => {
         const row = this.lists.options.querySelector('.is-current');
         if (!row) return;
-        const text = showOption(option, optionValue(this.index, this.world, id), this.lang);
+        const text = showOption(option, optionValue(this.index, this.world, id), this.uiLang);
         row.querySelector('.wd-value').textContent = text;
-        row.querySelector('.cg-pick').setAttribute('aria-label', option.name[this.lang] + ': ' + text);
+        row.querySelector('.cg-pick').setAttribute('aria-label', this.text(option.name) + ': ' + text);
         row.classList.toggle('is-picked', Object.hasOwn(this.world.options, id));
         if (this.reset) this.reset.disabled = !changedOptions(this.index, this.world).length;
       };
@@ -891,7 +901,7 @@ export class WorldMaker {
             this.world.options = next;
           }
           syncRow();
-          const kept = showOption(option, optionValue(this.index, this.world, id), this.lang);
+          const kept = showOption(option, optionValue(this.index, this.world, id), this.uiLang);
           this.optionError = { id, value: edit.value, before: kept, min: kind.min, max: kind.max, percent: kind.percent };
           error.hidden = false;
           error.textContent = t(
@@ -909,13 +919,13 @@ export class WorldMaker {
       this.right.append(field(t('값', 'Value') + ' (' + kind.min + ' – ' + kind.max + unit + ')', edit), error);
     } else if (kind.type === 'choice') {
       this.right.append(box('cg-filters', ...option.choices.map((choice) => {
-        const pick = button(choice.name[this.lang], () => this.change(id, choice.id), 'cg-chip');
+        const pick = button(this.text(choice.name), () => this.change(id, choice.id), 'cg-chip');
         pick.setAttribute('aria-pressed', String(choice.id === value));
         pick.disabled = Boolean(fixed);
         return pick;
       })));
     }
-    this.right.append(box('cg-detail', span(t('기본값', 'Default'), 'cg-sub'), span(showOption(option, option.default, this.lang))));
+    this.right.append(box('cg-detail', span(t('기본값', 'Default'), 'cg-sub'), span(showOption(option, option.default, this.uiLang))));
     if (!fixed && Object.hasOwn(this.world.options, id)) {
       this.right.append(button(t('기본값으로', 'Use the default'), () => this.change(id, option.default), 'cg-secondary', 'wd-default'));
     }
@@ -969,7 +979,7 @@ export class WorldMaker {
       const problem = nameProblem(name.value);
       name.setAttribute('aria-invalid', String(Boolean(problem)));
       error.hidden = !problem;
-      error.textContent = problem?.[this.lang] ?? '';
+      error.textContent = this.text(problem) ?? '';
     };
     name.setAttribute('aria-describedby', error.id);
     name.addEventListener('input', () => {
@@ -988,7 +998,7 @@ export class WorldMaker {
     }, 'cg-link', 'wd-roll');
     check();
     const mods = box('wd-summary');
-    for (const id of world.mods) mods.append(make('p', '', modTitle(index, id, this.lang)));
+    for (const id of world.mods) mods.append(make('p', '', modTitle(index, id, this.uiLang)));
     left.append(field(t('월드 이름', 'World name'), name, roll), error,
       box('cg-section', make('h2', '', t('모드 적용 순서', 'Mod Load Order')), span(this.summary(), 'cg-count')), mods);
     left.append(...this.presets(name));
@@ -998,8 +1008,8 @@ export class WorldMaker {
     if (!changed.length) right.append(make('p', 'cg-empty', t('모든 설정이 기본값입니다.', 'Every option has its default.')));
     for (const id of changed) {
       const option = index.options.get(id);
-      right.append(box('cg-detail', span(option.name[this.lang], 'cg-sub'), span(showOption(option, world.options[id], this.lang) +
-        '  (' + t('기본 ', 'default ') + showOption(option, option.default, this.lang) + ')')));
+      right.append(box('cg-detail', span(this.text(option.name), 'cg-sub'), span(showOption(option, world.options[id], this.uiLang) +
+        '  (' + t('기본 ', 'default ') + showOption(option, option.default, this.uiLang) + ')')));
     }
     this.body.replaceChildren(left, right);
   }
