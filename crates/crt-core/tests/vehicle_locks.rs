@@ -504,3 +504,133 @@ fn the_fingerpick_opens_a_locked_vehicle_door() {
     assert!(!locked.vehicle_door_locked(door_at));
     assert_eq!(locked.bionic_power_j(), power - 50);
 }
+
+/// What: a `DOOR_MOTOR` powered vehicle draws `DOOR_MOTOR_COST_J` from a
+/// jumper-cabled partner (local battery first, then remote) and refuses with
+/// `NoPower` without partial drains when the combined network is too low; an
+/// earlier wave keeps the legacy local-battery check. Why: #582 left
+/// `DOOR_MOTOR` reading and draining only `v.battery_j`. How: build two
+/// adjacent vehicles using real catalog parts linked by `jumper_cable`.
+#[test]
+fn door_motor_draws_power_from_jumper_cable_and_keeps_legacy_wave() {
+    let here = Point { x: 10, y: 10 };
+    let cars = data().vehicle_catalog().unwrap();
+    let make = |wave: Wave, battery_a: u64, battery_b: u64| {
+        let map = json!({"rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let build = || {
+            let mut w = World::new(spec.build(data()).unwrap(), here).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.enable_vehicles(cars, Calendar::default()).unwrap();
+            w.enable_vehicle_assembly().unwrap();
+            w.enable_vehicle_cables().unwrap();
+            w
+        };
+        let w = build();
+        let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let part = |name: &str, offset: [i16; 2]| json!({"part": name, "offset": offset, "hp": 1, "fuel": null, "charges": 0});
+        snap["vehicles"]["vehicles"] = json!([
+            {
+                "id": 1,
+                "prototype": "none",
+                "zone": w.active_zone(),
+                "origin": [10, 10],
+                "facing": East,
+                "speed": 0,
+                "engine_on": false,
+                "lights_on": false,
+                "parts": [
+                    part("frame_vertical", [0, 0]),
+                    part("seat", [0, 0]),
+                    part("controls", [0, 0]),
+                    part("battery_car", [0, 0]),
+                    part("frame_vertical", [1, 0]),
+                    part("door", [1, 0]),
+                    part("door_motor", [1, 0]),
+                    part("frame_vertical", [0, 1]),
+                    part("door", [0, 1]),
+                    part("door_motor", [0, 1])
+                ],
+                "cargo": [],
+                "battery_j": battery_a,
+                "folded_item": null
+            },
+            {
+                "id": 2,
+                "prototype": "none",
+                "zone": w.active_zone(),
+                "origin": [10, 12],
+                "facing": East,
+                "speed": 0,
+                "engine_on": false,
+                "lights_on": false,
+                "parts": [
+                    part("frame_vertical", [0, 0]),
+                    part("storage_battery", [0, 0])
+                ],
+                "cargo": [],
+                "battery_j": battery_b,
+                "folded_item": null
+            }
+        ]);
+        let mut fresh = build();
+        fresh
+            .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+            .unwrap();
+        let spool = fresh
+            .give_starting_item(data().item_kind("jumper_cable").unwrap())
+            .unwrap();
+        let opt = fresh
+            .vehicle_cable_options(1)
+            .into_iter()
+            .find(|c| c.other == 2 && c.item == spool)
+            .expect("jumper cable option between adjacent vehicles");
+        fresh.vehicle_cable_action(1, opt).unwrap();
+        fresh.vehicle_action(1, Board).unwrap();
+        fresh
+    };
+
+    // Current wave: 40 J local + 250 J remote = 290 J covers 2 toggles, not 3.
+    let mut w = make(Wave::CURRENT, 40, DOOR_MOTOR_COST_J * 2 + 50);
+    assert_eq!(
+        w.vehicle_network_charge_j(1),
+        Some(40 + DOOR_MOTOR_COST_J * 2 + 50)
+    );
+    let doors = w.vehicle_motor_doors(1);
+    assert_eq!(doors.len(), 2);
+
+    let rep = w
+        .control_vehicle_doors(1, MotorAction::Toggle(doors[0].part))
+        .unwrap();
+    assert_eq!(rep.drained_j, DOOR_MOTOR_COST_J);
+    assert_eq!(w.vehicle(1).unwrap().battery_j, 0);
+    assert_eq!(w.vehicle(2).unwrap().battery_j, DOOR_MOTOR_COST_J + 90);
+
+    let rep = w
+        .control_vehicle_doors(1, MotorAction::Toggle(doors[1].part))
+        .unwrap();
+    assert_eq!(rep.drained_j, DOOR_MOTOR_COST_J);
+    assert_eq!(w.vehicle(1).unwrap().battery_j, 0);
+    assert_eq!(w.vehicle(2).unwrap().battery_j, 90);
+
+    // Only 90 J remains on the shared network: refuse without partial drain.
+    assert_eq!(
+        w.control_vehicle_doors(1, MotorAction::Toggle(doors[0].part)),
+        Err(MotorRefusal::NoPower)
+    );
+    assert_eq!(w.vehicle(2).unwrap().battery_j, 90);
+
+    // Pre-fix release wave retains local-battery-only behavior.
+    let mut old = make(
+        Wave::of_release("0.284.0").unwrap(),
+        0,
+        DOOR_MOTOR_COST_J * 5,
+    );
+    let old_doors = old.vehicle_motor_doors(1);
+    assert_eq!(
+        old.control_vehicle_doors(1, MotorAction::Toggle(old_doors[0].part)),
+        Err(MotorRefusal::NoPower)
+    );
+    assert_eq!(old.vehicle(2).unwrap().battery_j, DOOR_MOTOR_COST_J * 5);
+}
