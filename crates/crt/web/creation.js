@@ -6,7 +6,7 @@ import {
 } from './creation-model.js';
 import { horizon } from './horizon.js';
 import { NEW_GAME_ITEMS } from './lobby-protocol.js';
-import { resolveGameplayKey } from './protocol.js';
+import { htmlLangTag, isKorean, normalizeLocale, resolveGameplayKey } from './protocol.js';
 
 export const make = (tag, css, text) => {
   const element = document.createElement(tag);
@@ -84,7 +84,7 @@ export function formatStartingSpells(rows) {
 export function scenarioConditions(row, preview, world, lang) {
   if (preview?.conditions) return preview.conditions;
   const opts = world?.setup?.options;
-  const lone = lang === 'ko' ? '추가 생존자 없음' : 'No extra survivor';
+  const lone = isKorean(lang) ? '추가 생존자 없음' : 'No extra survivor';
   if (opts?.STATIC_NPC === false || opts?.STARTING_NPC === 'never') {
     return row.conditions.includes(lone) ? row.conditions : [lone, ...row.conditions];
   }
@@ -97,6 +97,7 @@ export function scenarioConditions(row, preview, world, lang) {
 /** Both single-player and lobby starts use the same menu and keyboard hints. */
 export function renderCreationMenu(list, lang, selected, open, hover, choices = NEW_GAME_ITEMS) {
   const focused = list.contains(document.activeElement);
+  const labelKey = isKorean(lang) ? 'ko' : 'en';
   list.replaceChildren();
   choices.forEach((item, index) => {
     const current = index === selected;
@@ -106,7 +107,7 @@ export function renderCreationMenu(list, lang, selected, open, hover, choices = 
     btn.setAttribute('aria-keyshortcuts', item.key);
     const title = span('', 'choice-title');
     title.append(span(current ? '»' : ' ', 'choice-cursor'),
-      span('[' + item.key.toUpperCase() + ']', 'choice-key'), item[lang]);
+      span('[' + item.key.toUpperCase() + ']', 'choice-key'), item[labelKey]);
     btn.append(title);
     btn.addEventListener('focus', () => btn.scrollIntoView({ block: 'nearest' }));
     btn.addEventListener('mouseenter', () => hover(index));
@@ -158,13 +159,16 @@ export class CharacterCreator {
   get scene() { return this.catalog.scenarios.get(this.o.scenario); }
   get job() { return this.catalog.professions.get(this.o.profession); }
   get presetKey() { return 'crt.survivors.v1.' + this.account; }
-  tr(ko, en) { return this.lang === 'ko' ? ko : en; }
+  get catalogLang() { return isKorean(this.lang) ? 'ko' : 'en'; }
+  tr(ko, en) { return isKorean(this.lang) ? ko : en; }
   name(row) { return displayName(row, this.o.female); }
-  label(row) { return row[this.lang === 'ko' ? 1 : 2]; }
+  label(row) { return row[isKorean(this.lang) ? 1 : 2]; }
 
   async open({ lang, account = 'local', method = 'custom', draft = null, world = null, replaceSave = false }) {
     if (this.busy) return;
-    this.lang = lang;
+    const normalized = normalizeLocale(lang) ?? 'ko';
+    this.lang = normalized;
+    this.otherLang = isKorean(normalized) ? 'en' : normalized;
     const guest = this.account === 'guest' && method === 'resume' && draft && account.startsWith('account.');
     const playNow = method === 'default' || method === 'instant';
     const roll = playNow || method === 'random';
@@ -191,10 +195,10 @@ export class CharacterCreator {
     if (!this.isOpen) this.dialog.showModal();
     const version = ++this.loading;
     try {
-      const catalog = await loadCatalog(lang, world);
+      const catalog = await loadCatalog(this.catalogLang, world);
       if (!this.isOpen || this.loading !== version) return;
       this.catalog = catalog;
-      this.draft = draft ?? newDraft(catalog, randomName(lang));
+      this.draft = draft ?? newDraft(catalog, randomName(this.catalogLang));
       const lost = draft ? keepValid(catalog, this.o, before) : [];
       if (lost.length) {
         this.notice = this.lost = this.tr('이 월드에 없어서 뺀 항목: ', 'Removed, because this world lacks it: ') + inlineList(lost);
@@ -210,11 +214,11 @@ export class CharacterCreator {
       this.refresh(0, roll, direct);
     } catch {
       if (!this.isOpen || this.loading !== version) return;
-      const error = make('p', 'cg-bad', creationError('catalog', this.lang));
+      const error = make('p', 'cg-bad', creationError('catalog', this.catalogLang));
       error.id = 'cg-title';
       error.setAttribute('role', 'alert');
       this.dialog.replaceChildren(box('cg-loading', error,
-        button(this.tr('다시 시도', 'Retry'), () => this.open({ lang, account, method, draft, world, replaceSave }), 'cg-primary'),
+        button(this.tr('다시 시도', 'Retry'), () => this.open({ lang: this.lang, account, method, draft, world, replaceSave }), 'cg-primary'),
         button(this.tr('닫기', 'Close'), () => this.close())));
       this.dialog.querySelector('button').focus();
     }
@@ -289,11 +293,14 @@ export class CharacterCreator {
 
   async switchLanguage() {
     if (this.busy || !this.tabs?.isConnected) return;
-    const lang = this.lang === 'ko' ? 'en' : 'ko';
+    const current = normalizeLocale(this.lang) ?? 'ko';
+    const other = isKorean(current) ? (this.otherLang ?? 'en') : current;
+    const lang = isKorean(current) ? other : 'ko';
     const version = ++this.loading;
     try {
-      const catalog = await loadCatalog(lang, this.world);
+      const catalog = await loadCatalog(isKorean(lang) ? 'ko' : 'en', this.world);
       if (!this.isOpen || this.busy || this.loading !== version) return;
+      this.otherLang = other;
       this.lang = lang;
       this.catalog = catalog;
       this.onLanguage?.(lang);
@@ -340,7 +347,7 @@ export class CharacterCreator {
       }
     } catch {
       if (!this.isOpen || this.busy || this.loading !== version) return;
-      this.notice = creationError('catalog', this.lang);
+      this.notice = creationError('catalog', this.catalogLang);
       this.status();
     }
   }
@@ -352,7 +359,8 @@ export class CharacterCreator {
     this.identity = box('cg-identity');
     this.quit = button(t('닫기', 'Close'), () => this.requestClose(), 'cg-link', 'cg-close');
     this.quit.prepend(span('[Esc] ', 'cg-key'));
-    this.locale = button(this.lang === 'ko' ? 'F2  EN' : 'F2  KO', () => this.switchLanguage(), 'cg-link', 'cg-language');
+    const nextLang = isKorean(this.lang) ? (this.otherLang ?? 'en') : 'ko';
+    this.locale = button('F2  ' + htmlLangTag(nextLang).toUpperCase(), () => this.switchLanguage(), 'cg-link', 'cg-language');
     const top = box('cg-top', span('@', 'cg-mark'), title, this.identity, this.locale, this.quit);
     this.tabs = make('nav', 'cg-tabs');
     this.tabs.setAttribute('aria-label', title.textContent);
@@ -519,7 +527,7 @@ export class CharacterCreator {
       // They decide on the first day.
       if (this.world?.setup) draft.options = this.world.setup.options;
       try {
-        const response = await creationFetch('/api/creation/preview', this.lang, this.world, {
+        const response = await creationFetch('/api/creation/preview', this.catalogLang, this.world, {
           method: 'POST', signal: this.controller.signal,
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft),
         });
@@ -607,7 +615,7 @@ export class CharacterCreator {
       // Shelters and most buildings stand beside a city, as in BN.
       message = t('도시가 없는 월드에는 이 장소가 없을 수 있습니다. 다른 시작 위치나 시나리오를 고르세요.',
         'A world without cities may lack this place. Choose another location or scenario.');
-    } else if (failure) message = (!problem && this.refusal && this.explain?.(this.refusal, this.lang)) || creationError(failure, this.lang);
+    } else if (failure) message = (!problem && this.refusal && this.explain?.(this.refusal, this.catalogLang)) || creationError(failure, this.catalogLang);
     if (this.confirming && p) {
       const unspent = !this.o.freeform && p.points.skills > 0 ?
         t('사용하지 않은 포인트가 ' + p.points.skills + '점 있습니다. ', 'You have ' + p.points.skills + ' unspent points. ') : '';
@@ -785,7 +793,7 @@ export class CharacterCreator {
           this.scene.professions.map((id) => this.catalog.professions.get(id));
         rows = sortedChoices(choices, {
           first: scenario ? 'evacuee' : 'unemployed', byName: this.sortByName[this.step],
-          lang: this.lang, female: this.o.female,
+          lang: htmlLangTag(this.lang), female: this.o.female,
         });
         break;
       }
@@ -965,7 +973,7 @@ export class CharacterCreator {
 
   markValidity(control, valid, error) {
     control.setAttribute('aria-invalid', String(!valid));
-    control.setCustomValidity(valid ? '' : creationError(error, this.lang));
+    control.setCustomValidity(valid ? '' : creationError(error, this.catalogLang));
   }
 
   measurement(key, id, min, max, placeholder = '') {
@@ -1007,7 +1015,7 @@ export class CharacterCreator {
       if (heading) heading.textContent = name.value.trim() || t('이름 없음', 'Unnamed');
     });
     const nameRoll = button(t('무작위', 'Roll'), () => {
-      name.value = randomName(this.lang);
+      name.value = randomName(this.catalogLang);
       name.dispatchEvent(new Event('input'));
     }, 'cg-link', 'cg-roll-name');
     const { min, max } = ageRange(this.job);
@@ -1041,7 +1049,7 @@ export class CharacterCreator {
         button(t('프리셋 저장', 'Save preset'), () => this.savePreset(), 'cg-link', 'cg-save-preset'),
         button(t('이 시나리오에서 다시 뽑기', 'Reroll in this scenario'), () => {
           rollCharacter(this.catalog, this.draft, true);
-          this.o.name = randomName(this.lang);
+          this.o.name = randomName(this.catalogLang);
           this.notice = '';
           this.result = null;
           this.render();
@@ -1098,7 +1106,7 @@ export class CharacterCreator {
       presets.unshift({ ...this.o, name });
       localStorage.setItem(this.presetKey, JSON.stringify(presets));
       this.notice = this.tr('이 브라우저에 프리셋을 저장했습니다.', 'Preset saved in this browser.');
-    } catch { this.notice = creationError('preset', this.lang); }
+    } catch { this.notice = creationError('preset', this.catalogLang); }
     this.status();
     if (document.activeElement?.id === 'cg-save-preset') document.activeElement.scrollIntoView({ block: 'nearest' });
   }
