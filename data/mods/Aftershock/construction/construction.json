@@ -40,5 +40,64 @@
     "pre_note": "Will only work if constructed in/on a building that has an electric grid with a mounted battery.",
     "pre_special": "check_empty",
     "post_furniture": "f_afs_metal_rig"
+  },
+  {
+    "type": "construction",
+    "id": "constr_afs_solar_unit_v3",
+    "group": "install_afs_quantum_solar_panel",
+    "category": "WORKSHOP",
+    "required_skills": [ [ "fabrication", 5 ], [ "electronics", 3 ] ],
+    "time": "40 m",
+    "qualities": [ [ { "id": "SCREW", "level": 1 } ] ],
+    "using": [ [ "soldering_standard", 20 ] ],
+    "components": [
+      [ [ "afs_titanium_frame", 1 ] ],
+      [ [ "plastic_chunk", 2 ] ],
+      [ [ "cable", 5 ] ],
+      [ [ "solar_panel_v3", 1 ] ]
+    ],
+    "pre_note": "Will only work if constructed in/on a building that has an electric grid with a mounted battery.",
+    "pre_special": "check_empty",
+    "post_furniture": "f_afs_solar_unit_v3"
+  },
+  {
+    "type": "construction",
+    "id": "constr_afs_titanium_workbench",
+    "group": "place_afs_titanium_workbench",
+    "category": "WORKSHOP",
+    "required_skills": [ [ "fabrication", 5 ], [ "electronics", 3 ] ],
+    "time": "90 m",
+    "qualities": [ [ { "id": "SCREW", "level": 1 } ], [ { "id": "WRENCH", "level": 2 } ] ],
+    "using": [ [ "soldering_standard", 20 ] ],
+    "components": [
+      [ [ "afs_titanium_frame", 2 ] ],
+      [ [ "afs_scrap_titanium", 6 ] ],
+      [ [ "afs_complete_bionic_toolkit", 1 ] ],
+      [ [ "power_supply", 1 ] ],
+      [ [ "cable", 5 ] ]
+    ],
+    "pre_note": "Will only work if constructed in/on a building that has an electric grid with a mounted battery.",
+    "pre_special": "check_empty",
+    "post_furniture": "f_afs_titanium_workbench"
+  },
+  {
+    "type": "construction",
+    "id": "constr_afs_atomic_charger",
+    "group": "place_afs_atomic_charger",
+    "category": "WORKSHOP",
+    "required_skills": [ [ "fabrication", 4 ], [ "electronics", 4 ] ],
+    "time": "45 m",
+    "qualities": [ [ { "id": "SCREW", "level": 1 } ] ],
+    "using": [ [ "soldering_standard", 20 ] ],
+    "components": [
+      [ [ "afs_titanium_frame", 1 ] ],
+      [ [ "recharge_station", 1 ] ],
+      [ [ "medium_atomic_battery_cell", 1 ] ],
+      [ [ "power_supply", 1 ] ],
+      [ [ "cable", 5 ] ]
+    ],
+    "pre_note": "Will only work if constructed in a building with an electric grid.",
+    "pre_special": "check_empty",
+    "post_furniture": "f_afs_atomic_charger"
   }
 ]
