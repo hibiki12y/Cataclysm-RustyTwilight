@@ -1386,11 +1386,7 @@ impl Sources {
                 }
                 return Ok(());
             }
-            "martial_art" => {
-                EffectKind::load_buffs(&mut self.effect_kinds, &serde_json::from_str(text)?);
-                return self.arts.add(kind, text);
-            }
-            "technique" => return self.arts.add(kind, text),
+            "martial_art" | "technique" => return self.arts.add(kind, text),
             "activity_type" => {
                 // These records were skipped before. An odd one must not
                 // refuse data that loads today.
@@ -1840,6 +1836,7 @@ impl Sources {
         );
         let (takedown, special_builds, builds) = builds_res?;
         static NEXT_CATALOG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let arts = self.arts.finish(&mut self.effect_kinds)?;
         let shared = CatalogData {
             id: NEXT_CATALOG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             source: None,
@@ -1924,7 +1921,7 @@ impl Sources {
             gates: self.gates,
             harvests: self.harvests,
             yields: self.yields,
-            arts: self.arts,
+            arts,
             activity_verbs: self.activity_verbs,
             magic: self.magic,
             implants: self.implants,
