@@ -534,7 +534,7 @@ impl Nearby {
             )?;
             if let Some(uid) = m.mission_id.filter(|&uid| uid != -1) {
                 ensure!(uid > 0, "invalid BN monster mission");
-                state.mission = Some((uid, m.pos_abs));
+                state.mission = Some((uid, [x, y, floor.origin[2]]));
             }
             floor.actors.stairs.push(super::spawns::Arrival {
                 kind: m.typeid,
