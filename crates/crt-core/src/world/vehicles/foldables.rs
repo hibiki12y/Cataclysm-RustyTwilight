@@ -62,6 +62,34 @@ impl World<'_> {
         self.unfold_rule(item).is_some()
     }
 
+    /// Reachable `unfold_vehicle` items that are not already tracked as a
+    /// folded in-world vehicle (so `$` -> `V` can deploy fresh items without
+    /// duplicating entries from [`Self::folded_vehicles`]).
+    pub fn unfoldable_items(&self) -> Vec<crate::ItemInstance> {
+        if !self.in_wave(gates::VEH_WORKSHOP) || !self.vehicle_assembly_enabled() {
+            return Vec::new();
+        }
+        let folded: BTreeSet<u64> = self
+            .fleet
+            .iter()
+            .flat_map(|f| &f.state.vehicles)
+            .filter_map(|v| v.folded_item)
+            .collect();
+        let mut items: Vec<_> = self
+            .instances()
+            .filter(|it| {
+                !it.equipped
+                    && !folded.contains(&it.id)
+                    && self
+                        .item_definition(it.kind)
+                        .is_some_and(|d| d.unfold.is_some())
+                    && it.position.map_or(true, |p| self.can_access_items(p))
+            })
+            .collect();
+        items.sort_by_key(|it| it.id);
+        items
+    }
+
     /// Why the item cannot be unfolded, apart from the square.
     pub(in crate::world) fn unfold_denial(&self, item: u64) -> Result<(), UseDenial> {
         let Some(rule) = self.unfold_rule(item) else {
