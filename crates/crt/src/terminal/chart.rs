@@ -57,6 +57,14 @@ pub(super) fn entries(game: &Session, language: Language) -> Vec<Entry> {
         .mission
         .world
         .in_wave(crt_core::gates::UI_OVERMAP_OVERLAYS);
+    let (wp_ko, wp_en) = if game.overmap_waypoint.is_some() {
+        ("커스텀 웨이포인트 해제", "Clear Custom Waypoint")
+    } else {
+        (
+            "커스텀 웨이포인트 활성화/비활성화",
+            "Toggle Custom Waypoint",
+        )
+    };
     [
         ('N', true, "메모 생성/수정", "Create/Edit Note"),
         ('D', note, "메모 삭제", "Delete Note"),
@@ -64,12 +72,7 @@ pub(super) fn entries(game: &Session, language: Language) -> Vec<Entry> {
         ('/', true, "찾기", "Search"),
         ('E', true, "탐사 완료 설정", "Toggle Explored"),
         ('P', true, "여행 경로 기록/해제", "Mark/unmark Travel Path"),
-        (
-            'c',
-            true,
-            "커스텀 웨이포인트 활성화/비활성화",
-            "Toggle Custom Waypoint",
-        ),
+        ('c', true, wp_ko, wp_en),
         ('M', journal, "임무 보기", "View Missions"),
         ('0', true, "캐릭터를 중심으로", "Center On Character"),
         ('f', true, "빠른 스크롤으로 전환", "Toggle Fast Scroll"),
@@ -606,5 +609,136 @@ mod tests {
             saved,
             "a line is not a part of the game"
         );
+    }
+
+    /// What: toggling the custom overmap waypoint with `c` renders the marker,
+    /// legend entry, status coordinates, and map sidebar indicator (including
+    /// vertical `^`/`v` arrows for other floors), switches the F1 hint to
+    /// clear, fits both `56x21` and `80x24` in KO/EN, and stays out of the
+    /// public spectator chart. Why: `overmap_waypoint` was stored on `c` but
+    /// never rendered on the terminal client (GH-594). How: toggle `c` on a
+    /// tutorial chart, inspect colored and plain frames before/after and across
+    /// floors, compare `Snapshot::screen`, then close to the map and clear `c`.
+    #[test]
+    fn custom_waypoint_renders_on_terminal_chart_and_stays_private() {
+        let mut play = chart();
+        let public = |play: &Play| {
+            let status = crate::client::status::Status::default();
+            crate::view::snapshot::Snapshot::new(&play.game, status, Language::En).screen
+        };
+        let colored = |play: &Play, lang: Language, (cols, rows): (u16, u16)| {
+            View {
+                language: lang,
+                color: true,
+            }
+            .frame(&play.game, cols, rows)
+        };
+        let [px, py, pz] = play.game.overmap_player();
+        play.keys(&[KeyCode::Right, KeyCode::Right]);
+        let target = [px + 2, py, pz];
+        let public_off = public(&play);
+        play.press(KeyCode::Left);
+        let ansi_off_80 = colored(&play, Language::En, (80, 24));
+        play.press(KeyCode::Right);
+
+        assert!(entries(&play.game, Language::En)
+            .iter()
+            .any(|e| e.key == "c" && e.label == "Toggle Custom Waypoint"));
+
+        play.press(KeyCode::Char('c'));
+        assert_eq!(play.game.overmap_waypoint, Some(target));
+        assert!(entries(&play.game, Language::En)
+            .iter()
+            .any(|e| e.key == "c" && e.label == "Clear Custom Waypoint"));
+        assert!(entries(&play.game, Language::Ko)
+            .iter()
+            .any(|e| e.key == "c" && e.label == "커스텀 웨이포인트 해제"));
+
+        // Cursor on waypoint gives immediate feedback; moving left reveals `*`.
+        for lang in [Language::Ko, Language::En] {
+            for size in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let frame = play.frame(lang, size);
+                assert!(
+                    frame.lines().all(|l| l.width() <= usize::from(size.0)),
+                    "{lang:?} {size:?}\n{frame}"
+                );
+                assert!(
+                    frame.contains(lang.text("웨이포인트", "Waypoint")),
+                    "{lang:?} {size:?}\n{frame}"
+                );
+                let wp = format!(
+                    "* {} ({},{}) Z{:+}",
+                    lang.text("목표", "WP"),
+                    target[0],
+                    target[1],
+                    target[2]
+                );
+                assert!(
+                    frame.contains(&wp),
+                    "{lang:?} {size:?} missing {wp:?}\n{frame}"
+                );
+                assert!(
+                    frame.lines().skip(4).any(|l| l.contains('*')),
+                    "{lang:?} {size:?} missing '*' marker on cursor\n{frame}"
+                );
+            }
+        }
+        assert_eq!(public(&play), public_off);
+        play.press(KeyCode::Left);
+        assert_ne!(colored(&play, Language::En, (80, 24)), ansi_off_80);
+
+        // Other-floor waypoint directly above or below the player uses `^` / `v`.
+        play.press(KeyCode::Char('0'));
+        for (dz, glyph, ko_label, en_label) in [
+            (1, '^', "웨이포인트(위)", "Waypoint above"),
+            (-1, 'v', "웨이포인트(아래)", "Waypoint below"),
+        ] {
+            play.game.overmap_waypoint = Some([px, py, pz + dz]);
+            for lang in [Language::Ko, Language::En] {
+                let frame = play.frame(lang, (MIN_COLS, MIN_ROWS));
+                assert!(
+                    frame.contains(lang.text(ko_label, en_label)),
+                    "{lang:?} dz={dz}\n{frame}"
+                );
+                assert!(
+                    frame
+                        .lines()
+                        .skip(4)
+                        .any(|l| l.split_once("   ").map_or(l, |(g, _)| g).contains(glyph)),
+                    "{lang:?} dz={dz} missing {glyph:?} in grid\n{frame}"
+                );
+            }
+        }
+
+        // Closing the chart keeps the waypoint visible in the map sidebar HUD.
+        play.game.overmap_waypoint = Some(target);
+        play.press(KeyCode::Esc);
+        assert!(!play.game.scenario_chart_open());
+        for lang in [Language::Ko, Language::En] {
+            for size in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let frame = play.frame(lang, size);
+                assert!(
+                    frame.lines().all(|l| l.width() <= usize::from(size.0)),
+                    "map {lang:?} {size:?}\n{frame}"
+                );
+                let wp = format!(
+                    "* {} ({},{}) Z{:+}",
+                    lang.text("목표", "WP"),
+                    target[0],
+                    target[1],
+                    target[2]
+                );
+                assert!(
+                    frame.contains(&wp),
+                    "map {lang:?} {size:?} missing {wp:?}\n{frame}"
+                );
+            }
+        }
+
+        // Pressing `c` again from any cursor clears the waypoint and indicators.
+        play.keys(&[KeyCode::Char('m'), KeyCode::Char('c')]);
+        assert_eq!(play.game.overmap_waypoint, None);
+        let cleared = play.frame(Language::En, (80, 24));
+        assert!(!cleared.contains("Waypoint") && !cleared.contains("* WP ("));
     }
 }

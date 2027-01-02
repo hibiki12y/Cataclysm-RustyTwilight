@@ -13,7 +13,7 @@ use super::{
     screen::{Line, Span},
     seconds,
     valley::{arrow, offset},
-    Guide, Language, View, AMBER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
+    Guide, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
 };
 use crate::controls::{MapView, NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
@@ -548,6 +548,20 @@ impl Language {
     }
 }
 
+/// Marker glyph for a custom overmap waypoint relative to the displayed floor.
+fn waypoint_glyph(target_z: i32, current_z: i32) -> char {
+    match target_z.cmp(&current_z) {
+        std::cmp::Ordering::Equal => '*',
+        std::cmp::Ordering::Greater => '^',
+        std::cmp::Ordering::Less => 'v',
+    }
+}
+
+fn waypoint_label(lang: Language, [wx, wy, wz]: [i32; 3], current_z: i32) -> String {
+    let marker = waypoint_glyph(wz, current_z);
+    format!("{marker} {} ({wx},{wy}) Z{wz:+}", lang.text("목표", "WP"))
+}
+
 impl View {
     /// Only the local terminal may put the owner's route in the text grid.
     /// Web snapshots carry it separately so spectators see the plain chart.
@@ -589,11 +603,16 @@ impl View {
             }
             None => lang.travel_destination(&travel.path),
         };
-        if !status.is_empty() || lines[2].is_empty() {
-            lines[2] = self.paint(
-                AMBER,
-                fit_name(&format!(" {action}  {status}"), usize::from(cols)),
-            );
+        let waypoint = game
+            .overmap_waypoint
+            .map(|at| waypoint_label(lang, at, center[2]));
+        if !status.is_empty() || waypoint.is_some() || lines[2].is_empty() {
+            let text = match (waypoint.as_deref(), status.is_empty()) {
+                (Some(wp), true) => format!(" {action}  {wp}"),
+                (Some(wp), false) => format!(" {action}  {wp}  {status}"),
+                (None, _) => format!(" {action}  {status}"),
+            };
+            lines[2] = self.paint(AMBER, fit_name(&text, usize::from(cols)));
         }
         lines.extend(self.scenario_chart(game, cols, rows, center, Some(&travel.path)));
     }
@@ -684,6 +703,15 @@ impl View {
         let labels = city_letters(&cities, [x, y], [radius_x, radius_y]);
         // The marks of the player are as private as the route.
         let marks = path.map(|_| &session.map_notes);
+        let waypoint = marks.and(session.overmap_waypoint);
+        if let Some([_, _, wz]) = waypoint {
+            let label = match wz.cmp(&z) {
+                std::cmp::Ordering::Equal => lang.text("웨이포인트", "Waypoint"),
+                std::cmp::Ordering::Greater => lang.text("웨이포인트(위)", "Waypoint above"),
+                std::cmp::Ordering::Less => lang.text("웨이포인트(아래)", "Waypoint below"),
+            };
+            legend.insert(1, AtlasTile::marker(label, waypoint_glyph(wz, z), DANGER));
+        }
         let notes: HashMap<_, _> = marks
             .filter(|_| !view.bare)
             .into_iter()
@@ -775,6 +803,12 @@ impl View {
                     if let Some(note) = notes.get(&at) {
                         tile.glyph = note.glyph;
                         tile.fg = map_colors(note.color).0;
+                    }
+                }
+                if let Some([wx, wy, wz]) = waypoint {
+                    if at[0] == wx && at[1] == wy && (tile.glyph != '@' || wz != z) {
+                        tile.glyph = waypoint_glyph(wz, z);
+                        tile.fg = DANGER;
                     }
                 }
                 if dx == 0 && dy == 0 {
@@ -939,6 +973,21 @@ impl View {
             return lines;
         }
         if game.scenario_world() {
+            if let Some(at @ [wx, wy, wz]) = session.overmap_waypoint {
+                let [px, py, pz] = session.overmap_player();
+                let color = if [wx, wy, wz] == [px, py, pz] {
+                    AMBER
+                } else {
+                    DANGER
+                };
+                lines.push(self.paint(
+                    color,
+                    fit_name(
+                        &waypoint_label(self.language, at, pz),
+                        usize::from(SIDEBAR_COLS),
+                    ),
+                ));
+            }
             if let Some(hint) = self.stair_hint(game) {
                 lines.push(self.paint(MINT, hint.replace('[', ">").replace(']', "<")));
             }
