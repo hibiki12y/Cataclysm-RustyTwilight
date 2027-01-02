@@ -38,6 +38,17 @@ impl<'a> World<'a> {
         })
     }
 
+    /// Whether `firing_weapon_id` resolves solely to a worn `WORN_GUN`
+    /// because the player is not holding a gun or using a mech/bionic weapon.
+    pub fn firing_worn_gun_only(&self) -> bool {
+        self.mech_weapon().is_none()
+            && self.shotgun_arm().is_none()
+            && !self
+                .weapon_instance()
+                .is_some_and(|id| self.firing_gun(id).is_some())
+            && self.worn_gun_id().is_some()
+    }
+
     pub(in crate::world) fn firing_gun(
         &self,
         id: u64,
