@@ -23,10 +23,6 @@
     "id": "BGSS_UPLIFTED_ANIMAL_4_STORY3",
     "type": "talk_topic",
     "dynamic_line": "Zombears are terrifying creatures of destruction.",
-    "responses": [
-      { "text": "How did it end?", "topic": "BGSS_UPLIFTED_ANIMAL_4_STORY3" },
-      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
-      { "text": "<end_talking>", "topic": "TALK_DONE" }
-    ]
+    "responses": [ { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" }, { "text": "<end_talking>", "topic": "TALK_DONE" } ]
   }
 ]

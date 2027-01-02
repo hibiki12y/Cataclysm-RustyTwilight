@@ -23,10 +23,6 @@
     "id": "BGSS_RECENT_MUTATION_1_STORY3",
     "type": "talk_topic",
     "dynamic_line": "That last day security and scientists came up from the underground lab and rounded up all the remaining staff.  One of them said that this was the only chance any of us had of surviving.  They started injecting people at gunpoint.",
-    "responses": [
-      { "text": "So, did you evacuate?", "topic": "BGSS_RECENT_MUTATION_1_STORY3" },
-      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
-      { "text": "<end_talking>", "topic": "TALK_DONE" }
-    ]
+    "responses": [ { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" }, { "text": "<end_talking>", "topic": "TALK_DONE" } ]
   }
 ]

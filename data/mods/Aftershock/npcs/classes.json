@@ -138,14 +138,36 @@
     ]
   },
   {
+    "type": "npc_class",
+    "id": "whately_shopkeeper",
+    "name": "Whately Quartermaster",
+    "common": false,
+    "job_description": "The family keeps its own stores, and I keep the ledger.",
+    "skills": [
+      { "skill": "dodge", "bonus": { "rng": [ 2, 5 ] } },
+      { "skill": "melee", "bonus": { "rng": [ 2, 5 ] } },
+      { "skill": "speech", "bonus": { "rng": [ 3, 6 ] } },
+      { "skill": "cooking", "bonus": { "rng": [ 2, 4 ] } }
+    ],
+    "bonus_str": 1,
+    "bonus_int": 2,
+    "traits": [
+      { "group": "trait_mutant_npc_common" },
+      { "group": "trait_group_migo" },
+      { "distribution": [ { "group": "trait_group_migo_nonthres" }, { "group": "trait_group_migo_postthres" } ] },
+      [ "BGSS_Whately", 100 ]
+    ],
+    "shopkeeper_item_group": "whately_shopkeeper_trade"
+  },
+  {
     "type": "npc",
     "id": "wilhemina_whately",
     "name_unique": "Wilhemina Whately",
     "name_suffix": "Shopkeeper",
-    "class": "whately_cousin",
+    "class": "whately_shopkeeper",
     "attitude": 0,
     "mission": 3,
-    "chat": "TALK_WHATELY_GENERIC1",
+    "chat": "TALK_WILHEMINA_WHATELY_1",
     "faction": "whately_family",
     "gender": "female"
   },
@@ -157,7 +179,7 @@
     "class": "whately_cousin",
     "attitude": 0,
     "mission": 3,
-    "chat": "TALK_WHATELY_GENERIC1",
+    "chat": "TALK_NICODEMUS_WHATELY_1",
     "faction": "whately_family",
     "gender": "male"
   }
