@@ -139,6 +139,11 @@ impl Wave {
     pub fn applies_cli_scenario_start(self) -> bool {
         self.reaches(super::gates::W_CLI_SCENARIO_MAP_START)
     }
+
+    /// Whether explicit CLI `--campaign --scenario` enables starting implant rules (`#751`).
+    pub fn applies_cli_scenario_implants(self) -> bool {
+        self.reaches(super::gates::W_CLI_SCENARIO_IMPLANTS)
+    }
 }
 
 impl TryFrom<u16> for Wave {

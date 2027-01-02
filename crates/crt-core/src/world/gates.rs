@@ -617,3 +617,4 @@ pub const MAGIC_CASTER_BONUS_MOVES: u16 = OPEN; // #642 positive Rite::Moves on 
 pub const BIONIC_GUN_IMPLANTS: u16 = OPEN; // #727 generic integral gun-implant bionics (e.g. afs_bio_skullgun)
 pub const BIONIC_WIND_GENERATORS: u16 = OPEN; // #729 generic BIONIC_POWER_SOURCE bionics and outdoor wind fuel
 pub const BIONIC_PASSIVE_SLOT_MODS: u16 = OPEN; // passive slot-only mod bionics (e.g. afs_bio_cranialbomb)
+pub const W_CLI_SCENARIO_IMPLANTS: u16 = OPEN; // #751 enable implant rules on CLI --campaign --scenario starts
