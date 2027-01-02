@@ -324,7 +324,7 @@ impl Progress {
                     }
                 }
             }
-            Bionics::validate_fuel(data, &result.implants, &result.fuel)?;
+            Bionics::validate_fuel(data, &result.implants, &result.fuel, Some(wave))?;
         }
         result.power_j = u64::from(crate::catalog::joules(&input.power_level)?);
         let capacity = Bionics::check_import(

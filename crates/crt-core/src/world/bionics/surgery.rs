@@ -244,13 +244,10 @@ impl Bionics {
         let included = self.linked_switches(data, b, remove).to_vec();
         if remove {
             ensure!(b.can_uninstall != Some(false), "permanent CBM");
-            if id == super::shotgun::ID {
-                ensure!(
-                    self.shotgun.load.is_none(),
-                    "unload the shotgun arm before removal"
-                );
-                self.shotgun.mode = None;
+            if self.shotgun.load_for(id).is_some() {
+                anyhow::bail!("unload the shotgun arm before removal");
             }
+            self.shotgun.set_mode(id, None);
             ensure!(
                 !self.installed.keys().any(|other| {
                     data.bionic(other).is_some_and(|o| {
@@ -435,7 +432,8 @@ impl<'a> World<'a> {
             }
             if b.flags.contains("INITIALLY_ACTIVATE")
                 && self.bionic_switchable(b)
-                && (!b.generator() || self.generator_ready(b))
+                && (!super::generators::is_generator(data, b, self.wave())
+                    || self.generator_ready(b))
                 && !self.bionic_active(id)
                 && self.bionic_power_j() >= rules.activation_required(b)
             {
@@ -514,9 +512,11 @@ impl<'a> World<'a> {
         }
         let data = self.map.catalog();
         if !self.surgery_enabled() {
-            return data
-                .bionic(&def.id)
-                .filter(|b| b.supported() && (b.id != "bio_geiger" || self.radiation_enabled()));
+            return data.bionic(&def.id).filter(|b| {
+                (b.supported()
+                    || (b.fuel_options.contains("wind") && data.generic_generator(b, self.wave())))
+                    && (b.id != "bio_geiger" || self.radiation_enabled())
+            });
         }
         let name = def.cbm_id.as_ref().unwrap_or(&def.id);
         if name == "bio_geiger" && !self.radiation_enabled() {
@@ -780,8 +780,8 @@ impl<'a> World<'a> {
         }
         if self.implant_weapon() != next.implant_weapon() {
             next.clear_weapon_attack();
-            if self.shotgun_arm().is_some() {
-                next.retract_shotgun();
+            if let Some(active_id) = self.active_gun_implant().map(str::to_owned) {
+                next.retract_shotgun(&active_id);
             }
         }
         if r.removal && r.success && !next.bionic_active("bio_cqb") {
@@ -1080,6 +1080,35 @@ mod tests {
         assert!(with_eye.surgery_preview("bio_eye_test", true)?.compatible);
         let old = make(crate::Wave::of_release("0.234.0").unwrap(), &[])?;
         assert!(old.surgery_preview("bio_eye_test", false)?.compatible);
+        Ok(())
+    }
+
+    /// Passive slot-only mod bionics (such as Aftershock's `afs_bio_cranialbomb`)
+    /// are accepted on starting characters, occupy bodypart slots, and are
+    /// removable via `0I` surgery in current wave while staying excluded in older waves.
+    #[test]
+    fn passive_slot_only_mod_bionic_installs_and_removes_via_surgery() -> Result<()> {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2},
+                {"type":"bionic","id":"afs_bio_cranialbomb","name":"Cranium Bomb","occupied_bodyparts":[["head",2]]},
+                {"type":"BIONIC_ITEM","id":"afs_bio_cranialbomb","name":"Cranium Bomb CBM","weight":"100 g","volume":"100 ml","difficulty":6}
+            ])
+            .to_string(),
+        )?;
+        let spec: crate::MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"}))?;
+        let mut w = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+        w.enable_wave(crate::Wave::CURRENT)?;
+        w.set_survivor(crate::Survivor::new(&data))?;
+        w.enable_injuries()?;
+        w.enable_surgery(&["afs_bio_cranialbomb"], 0, 12)?;
+        assert!(w.has_bionic("afs_bio_cranialbomb"));
+        assert_eq!(w.bionic_slots_used("head"), 2);
+        let preview = w.surgery_preview("afs_bio_cranialbomb", true)?;
+        assert_eq!(preview.difficulty, 6);
+        let cbm = w.give_starting_item(data.item_kind("afs_bio_cranialbomb").unwrap())?;
+        assert!(w.implant_item(cbm).is_some());
         Ok(())
     }
 }

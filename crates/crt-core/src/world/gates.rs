@@ -614,3 +614,6 @@ pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: 
 pub const W_QUICK_RELOAD_COST: u16 = OPEN; // #587 quick reload uses gun reload_time and reload skills
 pub const W_SCENARIO_MULTIFLOOR_START: u16 = OPEN; // generic multi-floor start_location lookup in SiteCatalog::scenario_options
 pub const MAGIC_CASTER_BONUS_MOVES: u16 = OPEN; // #642 positive Rite::Moves on caster grants bonus move credit
+pub const BIONIC_GUN_IMPLANTS: u16 = OPEN; // #727 generic integral gun-implant bionics (e.g. afs_bio_skullgun)
+pub const BIONIC_WIND_GENERATORS: u16 = OPEN; // #729 generic BIONIC_POWER_SOURCE bionics and outdoor wind fuel
+pub const BIONIC_PASSIVE_SLOT_MODS: u16 = OPEN; // passive slot-only mod bionics (e.g. afs_bio_cranialbomb)

@@ -321,10 +321,11 @@ impl Bionics {
     /// BN takes no power in the first second after a switch is turned on.
     /// Charge that second here, without those devices.
     pub(super) fn pay_first_second(&mut self, data: &crate::Catalog) -> bool {
+        let wave = self.wave;
         let Some(devices) = &mut self.devices else {
             return false;
         };
-        let free = devices.take_free_switches(data);
+        let free = devices.take_free_switches(data, wave);
         if free.is_empty() {
             return false;
         }

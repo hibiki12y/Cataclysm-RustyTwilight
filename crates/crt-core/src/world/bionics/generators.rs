@@ -1,6 +1,6 @@
 //! Internal tanks store BN fuel charges. Loading a tank and subsequently
 //! burning a charge are separate actions. Fuel saving is on by default.
-use super::{Bionic, Bionics, Catalog, Outcome, World, MOVES_PER_TURN};
+use super::{gates, Bionic, Bionics, Catalog, Outcome, Wave, World, MOVES_PER_TURN};
 use crate::catalog::{added_kind, Kind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,14 @@ const OVERRIDE: &str = "bio_reactoroverride";
 
 pub(super) fn cable(b: &Bionic) -> bool {
     b.remote_j >= 1000 && b.time == 1 && b.flags.contains("BIONIC_TOGGLED")
+}
+
+pub(in crate::world) fn is_generator(data: &Catalog, b: &Bionic, wave: Option<Wave>) -> bool {
+    b.generator() || data.generic_generator(b, wave)
+}
+
+pub(in crate::world) fn fueled_in(data: &Catalog, b: &Bionic, wave: Option<Wave>) -> bool {
+    is_generator(data, b, wave) || cable(b)
 }
 
 pub(in crate::world) fn fueled(b: &Bionic) -> bool {
@@ -44,8 +52,12 @@ impl Devices {
                         || state.module_rules().scenario_switch(b) && b.time == 1
                 })
         };
-        let generator =
-            |id: &String| state.installed.contains_key(id) && data.bionic(id).is_some_and(fueled);
+        let generator = |id: &String| {
+            state.installed.contains_key(id)
+                && data
+                    .bionic(id)
+                    .is_some_and(|b| fueled_in(data, b, state.wave))
+        };
         ensure!(
             self.startup.iter().all(|id| (generator(id) || switch(id))
                 && state.active.contains(id)
@@ -59,7 +71,7 @@ impl Devices {
         );
         ensure!(self.heat <= 1000, "invalid implant heat");
         super::timers::validate(data, state, &self.timers)?;
-        Bionics::validate_fuel(data, &state.installed, &self.fuel)
+        Bionics::validate_fuel(data, &state.installed, &self.fuel, state.wave)
     }
     pub(super) fn same_reserves(
         &self,
@@ -87,14 +99,23 @@ impl Devices {
                 .filter(imported)
                 .eq(initial.timers.keys().filter(imported))
     }
-    pub(super) fn switch(&mut self, b: &Bionic, on: bool, scenario_switch: bool) {
+    pub(super) fn switch(
+        &mut self,
+        data: &Catalog,
+        b: &Bionic,
+        on: bool,
+        scenario_switch: bool,
+        wave: Option<Wave>,
+    ) {
         // BN starts the charge time again.
         if let Some(left) = self.timers.get_mut(&b.id).filter(|_| on) {
             *left = b.time;
         }
         if on
             && b.time == 1
-            && (fueled(b) || scenario_switch || added_kind(&b.id) == Some(Kind::Switch))
+            && (fueled_in(data, b, wave)
+                || scenario_switch
+                || added_kind(&b.id) == Some(Kind::Switch))
         {
             self.startup.insert(b.id.clone());
         } else {
@@ -103,18 +124,18 @@ impl Devices {
     }
     /// A device whose cost covers several seconds pays after the first of
     /// these periods, not every second.
-    pub(super) fn wait_charge_time(&mut self, b: &Bionic) {
-        if b.time > 1 && !b.generator() {
+    pub(super) fn wait_charge_time(&mut self, data: &Catalog, b: &Bionic, wave: Option<Wave>) {
+        if b.time > 1 && !is_generator(data, b, wave) {
             self.timers.insert(b.id.clone(), b.time);
         }
     }
     /// Take the switches of the survival rules out of the free first second.
     /// Generators take themselves out when they generate.
-    pub(super) fn take_free_switches(&mut self, data: &Catalog) -> Vec<String> {
+    pub(super) fn take_free_switches(&mut self, data: &Catalog, wave: Option<Wave>) -> Vec<String> {
         let free: Vec<_> = self
             .startup
             .iter()
-            .filter(|id| data.bionic(id).is_some_and(|b| !fueled(b)))
+            .filter(|id| data.bionic(id).is_some_and(|b| !fueled_in(data, b, wave)))
             .cloned()
             .collect();
         for id in &free {
@@ -145,6 +166,7 @@ impl Bionics {
         data: &Catalog,
         installed: &BTreeMap<String, u16>,
         fuel: &BTreeMap<String, u32>,
+        wave: Option<Wave>,
     ) -> Result<()> {
         ensure!(
             fuel.is_empty() || data.implant_rules(),
@@ -153,7 +175,7 @@ impl Bionics {
         let mut unclaimed = fuel.clone();
         for id in installed.keys() {
             let b = data.bionic(id).context("unknown generator")?;
-            if !b.generator() {
+            if !is_generator(data, b, wave) {
                 continue;
             }
             let mut used = 0u64;
@@ -183,7 +205,8 @@ impl World<'_> {
     pub fn bionic_fuel_saving(&self, id: &str) -> Option<bool> {
         let state = self.bionics.as_ref()?;
         let devices = state.devices.as_ref()?;
-        (state.installed.contains_key(id) && fueled(self.map.catalog().bionic(id)?))
+        let data = self.map.catalog();
+        (state.installed.contains_key(id) && fueled_in(data, data.bionic(id)?, self.wave()))
             .then(|| !devices.waste_fuel.contains(id))
     }
     pub fn bionic_auto_start(&self, id: &str) -> Option<u8> {
@@ -243,7 +266,7 @@ impl World<'_> {
             return Ok(());
         }
         let s = self.bionics.as_mut().context("missing BN implants")?;
-        Bionics::validate_fuel(self.map.catalog(), &s.installed, fuel)?;
+        Bionics::validate_fuel(self.map.catalog(), &s.installed, fuel, s.wave)?;
         let d = s.devices.as_mut().context("missing internal tanks")?;
         d.fuel.clone_from(fuel);
         d.startup.clone_from(startup);
@@ -255,8 +278,10 @@ impl World<'_> {
     }
     pub fn tank_space(&self, b: &Bionic) -> Option<u32> {
         let d = self.bionics.as_ref()?.devices.as_ref()?;
-        (b.generator() && b.fuel_capacity > 0 && self.has_bionic(&b.id))
-            .then(|| b.fuel_capacity.saturating_sub(d.stored(b) as u32))
+        (is_generator(self.map.catalog(), b, self.wave())
+            && b.fuel_capacity > 0
+            && self.has_bionic(&b.id))
+        .then(|| b.fuel_capacity.saturating_sub(d.stored(b) as u32))
     }
     /// A whole reactor cell is converted into internal charges at the
     /// generator's catalog multiplier. It cannot be partially consumed.
@@ -347,6 +372,7 @@ impl World<'_> {
                     .needs()
                     .is_some_and(|n| n.stored_kcal > n.healthy_kcal * 4 / 5),
                 "sunlight" | "muscle" => true,
+                "wind" => self.in_wave(gates::BIONIC_WIND_GENERATORS),
                 "c_atomic_battery_power" => b.passive_fuel_efficiency == 0.,
                 _ => tank.contains_key(*id),
             })
@@ -372,6 +398,44 @@ impl World<'_> {
         }
         let light = sky.light + self.weather().map_or(0., |w| f32::from(w.light_modifier));
         f64::from(light.max(0.)) / 100.
+    }
+    fn wind_factor(&self) -> f64 {
+        if self.sheltered(self.player) || self.elevation() < 0 {
+            return 0.;
+        }
+        let wind_kmh = self.weather().map_or(0, |w| w.wind_kmh);
+        if wind_kmh == 0 {
+            return 0.;
+        }
+        let mut wind = f64::from(wind_kmh) * (1. / 3.6);
+        let z = self.elevation();
+        if z > 0 {
+            wind += f64::from(z) * wind.min(8. * (1. / 3.6));
+        }
+        wind
+    }
+    pub(super) fn advance_wind_generators_without_devices(&mut self, turns: u64) {
+        let factor = self.wind_factor();
+        if factor <= 0. {
+            return;
+        }
+        let data = self.map.catalog();
+        let Some(def) = data.item_definition("wind") else {
+            return;
+        };
+        let wave = self.wave();
+        let gain_per_turn: u64 = self
+            .installed_bionics()
+            .filter(|(b, _)| {
+                self.bionic_active(&b.id)
+                    && b.fuel_options.contains("wind")
+                    && data.generic_generator(b, wave)
+            })
+            .map(|(b, _)| (f64::from(def.fuel_j) * b.fuel_efficiency * factor).round() as u64)
+            .sum();
+        if gain_per_turn > 0 {
+            self.add_bionic_power_j(gain_per_turn.saturating_mul(turns));
+        }
     }
     fn generate(&mut self, b: &Bionic, second: u64, movement: bool) {
         let active = self.bionic_active(&b.id);
@@ -446,6 +510,8 @@ impl World<'_> {
         };
         let factor = if fuel == "sunlight" {
             self.solar_factor(second)
+        } else if fuel == "wind" {
+            self.wind_factor()
         } else {
             1.
         };
@@ -536,11 +602,12 @@ impl World<'_> {
         if turns == 0 {
             return;
         }
+        let wave = self.wave();
         let generators: Vec<_> = self
             .installed_bionics()
             .map(|(b, _)| b)
             .filter(|b| {
-                fueled(b)
+                fueled_in(data, b, wave)
                     && (self.bionic_auto_start(&b.id).is_some()
                         || b.id != "bio_torsionratchet"
                             && (self.bionic_active(&b.id) || b.passive_fuel_efficiency > 0.))
@@ -688,3 +755,60 @@ impl World<'_> {
 
 #[cfg(test)]
 mod reactor_tests;
+
+#[cfg(test)]
+mod wind_tests {
+    use super::*;
+    use crate::{MapSpec, Point, Survivor, Wave};
+    use serde_json::json;
+
+    /// Generic `BIONIC_POWER_SOURCE` generators using perpetual `"wind"` fuel
+    /// (such as Aftershock's `afs_bio_wind_turbine`) are installable via `0I`,
+    /// toggleable, generate outdoor power from `weather().wind_kmh`, and
+    /// produce 0 J indoors (`#729`).
+    #[test]
+    fn wind_turbine_bionic_generates_outdoor_wind_power_only() -> Result<()> {
+        let records = json!([
+            {"type":"terrain","id":"t_grass","name":"grass","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_flat_roof","name":"roof","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"roof":"t_flat_roof","flags":["TRANSPARENT","INDOORS"]},
+            {"type":"GENERIC","id":"wind","name":{"str_sp":"wind"},"flags":["PSEUDO","PERPETUAL"],"fuel":{"energy":1}},
+            {"type":"bionic","id":"bio_power_storage","name":"Power Storage","capacity":"100 kJ"},
+            {"type":"bionic","id":"afs_bio_wind_turbine","name":"Wind Turbines","occupied_bodyparts":[["torso",10]],"fuel_options":["wind"],"fuel_efficiency":0.56,"time":1,"flags":["BIONIC_POWER_SOURCE","BIONIC_TOGGLED"]},
+            {"type":"BIONIC_ITEM","id":"afs_bio_wind_turbine","name":"Wind Turbines CBM","weight":"100 g","volume":"100 ml","difficulty":4}
+        ]);
+        let mut data = Catalog::from_json(&records.to_string())?;
+        data.enable_implant_rules();
+
+        let make = |fill: &str| -> Result<World<'_>> {
+            let map: MapSpec = serde_json::from_value(json!({
+                "rows": ["...", "...", "..."], "fill_ter": fill,
+            }))?;
+            let mut w = World::new(map.build(&data)?, Point { x: 1, y: 1 })?;
+            w.enable_wave(Wave::CURRENT)?;
+            w.set_survivor(Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_environment(crate::Calendar::new(0, 12, 14)?, 42)?;
+            w.enable_surgery(&["bio_power_storage", "afs_bio_wind_turbine"], 0, 10)?;
+            Ok(w)
+        };
+
+        let mut outdoor = make("t_grass")?;
+        let cbm = outdoor.give_starting_item(data.item_kind("afs_bio_wind_turbine").unwrap())?;
+        assert!(outdoor.implant_item(cbm).is_some());
+        outdoor.set_bionic("afs_bio_wind_turbine", true)?;
+        assert!(outdoor.bionic_active("afs_bio_wind_turbine"));
+        assert!(outdoor.weather().is_some_and(|w| w.wind_kmh > 0));
+        outdoor.advance_time(5 * MOVES_PER_TURN)?;
+        assert!(
+            outdoor.bionic_power_j() > 0,
+            "expected outdoor wind turbine to generate power"
+        );
+
+        let mut indoor = make("t_floor")?;
+        indoor.set_bionic("afs_bio_wind_turbine", true)?;
+        indoor.advance_time(5 * MOVES_PER_TURN)?;
+        assert_eq!(indoor.bionic_power_j(), 0);
+        Ok(())
+    }
+}

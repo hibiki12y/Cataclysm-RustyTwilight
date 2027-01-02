@@ -170,10 +170,67 @@ impl Catalog {
         })
     }
 
+    /// Whether `b` is a generic integral gun-implant bionic (`#727`) beyond
+    /// vanilla `bio_shotgun`.
+    pub(crate) fn generic_gun_implant(&self, b: &Bionic, wave: Option<Wave>) -> bool {
+        b.id != "bio_shotgun"
+            && wave.is_some_and(|w| w.reaches(gates::BIONIC_GUN_IMPLANTS))
+            && b.flags.contains("BIONIC_TOGGLED")
+            && b.flags.contains("BIONIC_WEAPON")
+            && b.fake_item
+                .as_deref()
+                .and_then(|id| self.item_kind(id))
+                .and_then(|kind| self.gun_stats(kind))
+                .is_some_and(|gun| {
+                    gun.integral() && !gun.reload_and_shoot && gun.clip_size >= gun.ammo_to_fire
+                })
+    }
+
+    /// Whether `b` is a generic `BIONIC_POWER_SOURCE` generator (`#729`) using
+    /// supported perpetual or stored fuels (including outdoor `"wind"`).
+    pub(crate) fn generic_generator(&self, b: &Bionic, wave: Option<Wave>) -> bool {
+        !b.generator()
+            && wave.is_some_and(|w| w.reaches(gates::BIONIC_WIND_GENERATORS))
+            && b.flags.contains("BIONIC_POWER_SOURCE")
+            && b.flags.contains("BIONIC_TOGGLED")
+            && b.time == 1
+            && b.fuel_efficiency > 0.0
+            && !b.fuel_options.is_empty()
+            && b.fuel_options.iter().all(|id| {
+                matches!(id.as_str(), "wind" | "sunlight" | "muscle" | "metabolism")
+                    || self
+                        .item_definition(id)
+                        .is_some_and(|d| d.fuel_j > 0 && !d.flags.contains("PERPETUAL"))
+            })
+    }
+
+    /// Whether `b` is a passive slot-only mod bionic (such as Aftershock's
+    /// `afs_bio_cranialbomb`) with no active/power/weapon role.
+    pub(crate) fn passive_slot_bionic(&self, b: &Bionic, wave: Option<Wave>) -> bool {
+        wave.is_some_and(|w| w.reaches(gates::BIONIC_PASSIVE_SLOT_MODS))
+            && released(&b.id) == 0
+            && added(&b.id).is_none()
+            && !matches!(b.id.as_str(), "bio_fingerhack" | "bio_portal_tap")
+            && !b.occupied_bodyparts.is_empty()
+            && b.activation_j == 0
+            && b.upkeep_j == 0
+            && b.trigger_j == 0
+            && b.time == 0
+            && b.fuel_options.is_empty()
+            && b.fake_item.is_none()
+            && !b.flags.contains("BIONIC_TOGGLED")
+            && !b.flags.contains("BIONIC_POWER_SOURCE")
+            && !b.flags.contains("BIONIC_WEAPON")
+            && !b.flags.contains("BIONIC_FAULTY")
+    }
+
     /// Whether a surgical game of `wave` supports the device at all.
     pub fn bionic_support(&self, b: &Bionic, wave: Option<Wave>) -> bool {
         self.surgical_bionic(b)
             || self.added_bionic(b, wave).is_some()
+            || self.generic_gun_implant(b, wave)
+            || self.generic_generator(b, wave)
+            || self.passive_slot_bionic(b, wave)
             || (!self.bionic_passives(&b.id).is_empty()
                 && wave.is_some_and(|w| w.reaches(gates::BIONIC_ENCHANTMENTS)))
     }

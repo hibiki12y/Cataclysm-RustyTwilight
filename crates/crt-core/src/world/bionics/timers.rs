@@ -45,7 +45,7 @@ impl Bionics {
             if !self.active.iter().any(counts) {
                 break;
             }
-            let mut free = devices.take_free_switches(data);
+            let mut free = devices.take_free_switches(data, self.wave);
             let mut due = Vec::new();
             for id in &self.active {
                 match devices.timers.get_mut(id) {
@@ -93,9 +93,11 @@ pub(super) fn validate(
         timers
             .iter()
             .all(|(id, &left)| state.installed.contains_key(id)
-                && data.bionic(id).is_some_and(|b: &Bionic| !b.generator()
-                    && left <= b.time
-                    && (!rules.scenario_module(b) || b.time > 1))),
+                && data.bionic(id).is_some_and(|b: &Bionic| {
+                    !super::generators::is_generator(data, b, state.wave)
+                        && left <= b.time
+                        && (!rules.scenario_module(b) || b.time > 1)
+                })),
         "invalid implant timer"
     );
     Ok(())
