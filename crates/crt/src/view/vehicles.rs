@@ -442,6 +442,15 @@ impl View {
                             mg / 1000
                         )
                     })
+                    .chain(world.unfoldable_items().into_iter().map(|item| {
+                        let (mg, ml) = world.dimensions(item);
+                        format!(
+                            "#{}  {}   {} g   {ml} ml",
+                            item.id,
+                            lang.item_name_of(world, item.kind),
+                            mg / 1000
+                        )
+                    }))
                     .collect::<Vec<_>>()
             };
             if choices.is_empty() {

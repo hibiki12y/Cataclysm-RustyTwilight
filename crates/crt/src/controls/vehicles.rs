@@ -591,7 +591,7 @@ impl VehicleMenu {
             return world.initial_frames().len();
         }
         if self.input == VehicleInput::Unfold {
-            return world.folded_vehicles().count();
+            return world.folded_vehicles().count() + world.unfoldable_items().len();
         }
         let Some(v) = v else {
             return 0;
@@ -827,14 +827,25 @@ impl Mission<'_> {
                 let recipes = self.recipes().context("missing recipes")?;
                 self.world.build_vehicle(at, &frame, recipes, &skills)?
             } else {
-                let id = self
-                    .world
-                    .folded_vehicles()
-                    .nth(menu.index)
-                    .context("no folded vehicle available")?
-                    .0
-                    .id;
-                (id, self.world.unfold_vehicle(id, at)?)
+                let folded_count = self.world.folded_vehicles().count();
+                if menu.index < folded_count {
+                    let id = self
+                        .world
+                        .folded_vehicles()
+                        .nth(menu.index)
+                        .context("no folded vehicle available")?
+                        .0
+                        .id;
+                    (id, self.world.unfold_vehicle(id, at)?)
+                } else {
+                    let item = self
+                        .world
+                        .unfoldable_items()
+                        .get(menu.index - folded_count)
+                        .context("no folded vehicle available")?
+                        .id;
+                    self.world.unfold_item(item, at)?
+                }
             }
         } else {
             let v = *VehicleMenu::listed(&self.world)
@@ -1072,7 +1083,19 @@ impl Session<'_> {
             if menu.input == VehicleInput::Build {
                 info["frames"] = json!(world.initial_frames());
             } else {
-                info["folded"]=json!(world.folded_vehicles().map(|(v,it)|json!({"vehicle":v.id,"item":it.id,"dimensions":world.dimensions(it)})).collect::<Vec<_>>());
+                let mut folded: Vec<_> = world
+                    .folded_vehicles()
+                    .map(|(v, it)| {
+                        json!({"vehicle": v.id, "item": it.id, "dimensions": world.dimensions(it)})
+                    })
+                    .collect();
+                folded.extend(
+                    world
+                        .unfoldable_items()
+                        .into_iter()
+                        .map(|it| json!({"item": it.id, "dimensions": world.dimensions(it)})),
+                );
+                info["folded"] = json!(folded);
             }
         } else if let Some(v) = nearby.get(menu.vehicle) {
             info["selected"] = json!(v.id);
