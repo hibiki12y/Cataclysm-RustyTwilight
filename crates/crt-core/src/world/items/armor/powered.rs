@@ -43,7 +43,7 @@ pub enum WearDenial {
     PlateCarrierFull,
     /// A plate is still in the carrier.
     PlatesWorn,
-    /// Something else already takes the hand that this needs.
+    /// Something else already takes the hand that this needs, or fewer than two arms work.
     HandsTaken,
 }
 
@@ -134,11 +134,15 @@ impl World<'_> {
                 .is_some_and(|new| worn.iter().any(|&old| self.shoe_in_the_way(old, kind, new)))
     }
 
-    /// The last hand check of BN `Character::can_wear`. A shield still takes the
-    /// place of another one, and has its own rule about the weapon.
+    /// The hand checks of BN `Character::can_wear`: a `RESTRICT_HANDS` item
+    /// needs two working arms; a shield still takes the place of another one,
+    /// and has its own rule about the weapon.
     fn hand_refused(&self, id: u64, kind: Item) -> bool {
         if !self.in_wave(gates::ITEMS_WORN_SUPPLIES) || !self.hinders_hands(id) {
             return false;
+        }
+        if self.in_wave(gates::ITEMS_RESTRICT_HANDS_ARMS) && self.working_arms() < 2 {
+            return true;
         }
         if self.is_shield(kind) {
             let shield = self.shield_instance();
@@ -432,6 +436,232 @@ impl World<'_> {
                     self.set_running(id, Some(rest));
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::data, Action, Calendar, Cell, Map, Outcome, PickupGear, Point, Survivor,
+        Wave,
+    };
+
+    const START: Point = Point { x: 1, y: 1 };
+    const AT: Point = Point { x: 2, y: 1 };
+
+    fn start(wave: Wave) -> World<'static> {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data, 6, 4, vec![floor; 24]);
+        let mut w = World::new(map, START).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w
+    }
+
+    fn take(w: &mut World, id: &str) -> u64 {
+        let item = w.place_single_by_id(AT, id).unwrap();
+        let out = w.apply(Action::Pickup(item));
+        assert!(
+            w.instance(item).unwrap().position.is_none(),
+            "{id}: {out:?}"
+        );
+        item
+    }
+
+    /// What: `RESTRICT_HANDS` wearables require two working arms (`working_arms() >= 2`),
+    /// while non-`RESTRICT_HANDS` forearm shields and taking off already-worn items remain allowed.
+    /// Why: BN `Character::can_wear` refuses any `RESTRICT_HANDS` garment when `!has_two_arms()`,
+    /// preventing shields or briefcases from being worn with a fractured or disabled arm.
+    /// How: test `shield_wooden`, `briefcase`, `hide_bag`, and `briefcase_smg` with healthy arms,
+    /// fractured `arm_l`/`arm_r`, at the 1/8 HP threshold, via ground wear and wear-from-hand,
+    /// plus `shield_targe_wooden` and removing/reloading an already-worn shield after injury.
+    #[test]
+    fn restrict_hands_wearables_require_two_working_arms() {
+        let items = ["shield_wooden", "briefcase", "hide_bag", "briefcase_smg"];
+
+        // Healthy survivor (2 working arms) equips every RESTRICT_HANDS wearable cleanly.
+        for id in items {
+            let mut w = start(Wave::CURRENT);
+            assert_eq!(w.working_arms(), 2);
+            let item = take(&mut w, id);
+            assert_eq!(w.wear_denial(item), None, "{id}");
+            let action = w.dressing(item);
+            let out = w.apply(action);
+            assert!(matches!(out, Outcome::Worn(_)), "{id}: {out:?}");
+            assert!(w.worn_armor_ids().any(|worn| worn == item), "{id}");
+        }
+
+        // Fracturing either arm (1 working arm) refuses every RESTRICT_HANDS wearable.
+        for broken in [BodyPart::ArmL, BodyPart::ArmR] {
+            for id in items {
+                let mut w = start(Wave::CURRENT);
+                w.injure(broken, 100).unwrap();
+                assert_eq!(w.working_arms(), 1);
+                let ground = w.place_single_by_id(AT, id).unwrap();
+                assert_eq!(
+                    w.wear_denial(ground),
+                    Some(WearDenial::HandsTaken),
+                    "{broken:?} ground {id}"
+                );
+                assert_eq!(
+                    w.pickup_equip_preview(ground, PickupGear::Wear),
+                    Outcome::Blocked,
+                    "{broken:?} ground wear {id}"
+                );
+                let pickup = w.apply(Action::Pickup(ground));
+                assert!(
+                    w.instance(ground).unwrap().position.is_none(),
+                    "{broken:?} pickup {id}: {pickup:?}"
+                );
+                assert_eq!(
+                    w.wear_denial(ground),
+                    Some(WearDenial::HandsTaken),
+                    "{broken:?} carried {id}"
+                );
+                let action = w.dressing(ground);
+                assert_eq!(w.apply(action), Outcome::Blocked, "{broken:?} {id}");
+                assert_eq!(w.worn_armor_ids().count(), 0, "{broken:?} {id}");
+                assert_eq!(w.shield_instance(), None, "{broken:?} {id}");
+            }
+        }
+
+        // Wielding a RESTRICT_HANDS armor first cannot bypass the check via Action::Wear.
+        for id in ["shield_wooden", "briefcase"] {
+            let mut w = start(Wave::CURRENT);
+            w.injure(BodyPart::ArmL, 100).unwrap();
+            let item = take(&mut w, id);
+            assert!(matches!(w.apply(Action::Wield(item)), Outcome::Wielded(_)));
+            assert_eq!(w.wear_denial(item), Some(WearDenial::HandsTaken), "{id}");
+            assert_eq!(w.apply(Action::Wear(item)), Outcome::Blocked, "{id}");
+            assert_eq!(w.worn_armor_ids().count(), 0, "{id}");
+        }
+
+        // Exact BN is_limb_disabled boundary (hp <= max_hp / 8).
+        let mut threshold = start(Wave::CURRENT);
+        let max_hp = threshold.injuries().unwrap().part(BodyPart::ArmL).max_hp;
+        threshold
+            .injure(BodyPart::ArmL, max_hp - max_hp / 8 - 1)
+            .unwrap();
+        assert_eq!(threshold.working_arms(), 2);
+        let mut above = threshold.clone();
+        let shield_ok = take(&mut above, "shield_wooden");
+        assert_eq!(above.wear_denial(shield_ok), None);
+        assert!(matches!(
+            above.apply(Action::ToggleInstance(shield_ok)),
+            Outcome::Worn(_)
+        ));
+        threshold.injure(BodyPart::ArmL, 1).unwrap();
+        assert_eq!(threshold.working_arms(), 1);
+        let shield_no = take(&mut threshold, "shield_wooden");
+        assert_eq!(
+            threshold.wear_denial(shield_no),
+            Some(WearDenial::HandsTaken)
+        );
+        assert_eq!(
+            threshold.apply(Action::ToggleInstance(shield_no)),
+            Outcome::Blocked
+        );
+
+        // A forearm targe without RESTRICT_HANDS still equips with one working arm.
+        let mut targe_world = start(Wave::CURRENT);
+        targe_world.injure(BodyPart::ArmL, 100).unwrap();
+        assert_eq!(targe_world.working_arms(), 1);
+        let targe = take(&mut targe_world, "shield_targe_wooden");
+        assert_eq!(targe_world.wear_denial(targe), None);
+        assert!(matches!(
+            targe_world.apply(Action::ToggleInstance(targe)),
+            Outcome::Worn(_)
+        ));
+
+        // An already-worn shield can still be saved/reloaded and removed after an arm breaks.
+        let mut worn_then_broken = start(Wave::CURRENT);
+        let shield = take(&mut worn_then_broken, "shield_wooden");
+        assert!(matches!(
+            worn_then_broken.apply(Action::ToggleInstance(shield)),
+            Outcome::Worn(_)
+        ));
+        worn_then_broken.injure(BodyPart::ArmL, 100).unwrap();
+        assert_eq!(worn_then_broken.working_arms(), 1);
+        let snap = worn_then_broken.snapshot().unwrap();
+        let mut restored = start(Wave::CURRENT);
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.shield_instance(), Some(shield));
+        assert_eq!(restored.wear_denial(shield), None);
+        assert!(matches!(
+            restored.apply(Action::ToggleInstance(shield)),
+            Outcome::Removed(_)
+        ));
+    }
+
+    /// What: activating `SHELL2` (0 working arms) refuses `RESTRICT_HANDS` wearables,
+    /// while inactive `SHELL2` (2 working arms) still permits them.
+    /// Why: BN `get_working_arm_count()` returns 0 when `SHELL2` is active, so `has_two_arms()`
+    /// is false and `RESTRICT_HANDS` items must not be worn inside the shell.
+    /// How: enable `SHELL2`, verify healthy equip before activation, then activate `SHELL2`
+    /// and verify `shield_wooden`, `briefcase`, and `briefcase_smg` are refused.
+    #[test]
+    fn restrict_hands_wearables_refused_while_shell2_active() {
+        for id in ["shield_wooden", "briefcase", "briefcase_smg"] {
+            let mut w = start(Wave::CURRENT);
+            w.enable_mutations(&["SHELL2"]).unwrap();
+            w.enable_mutation_progression().unwrap();
+            w.enable_mutation_powers().unwrap();
+            assert_eq!(w.working_arms(), 2);
+            let item = take(&mut w, id);
+
+            // Inactive SHELL2 still has two working arms and equips cleanly.
+            let mut inactive = w.clone();
+            assert_eq!(inactive.wear_denial(item), None, "inactive {id}");
+            let action = inactive.dressing(item);
+            assert!(
+                matches!(inactive.apply(action), Outcome::Worn(_)),
+                "inactive {id}"
+            );
+
+            // Active SHELL2 drops working arms to 0 and refuses wearing.
+            w.use_mutation("SHELL2").unwrap();
+            assert_eq!(w.working_arms(), 0);
+            assert_eq!(
+                w.wear_denial(item),
+                Some(WearDenial::HandsTaken),
+                "active {id}"
+            );
+            let action = w.dressing(item);
+            assert_eq!(w.apply(action), Outcome::Blocked, "active {id}");
+            assert_eq!(w.worn_armor_ids().count(), 0, "active {id}");
+            assert_eq!(w.shield_instance(), None, "active {id}");
+        }
+    }
+
+    /// What: games on wave 0.284.0 keep legacy replay behavior for `RESTRICT_HANDS` wearables.
+    /// Why: saves recorded before the working-arms gate must replay without diverging.
+    /// How: fracture `arm_l` in wave 0.284.0 and verify `shield_wooden` and `briefcase` still equip.
+    #[test]
+    fn restrict_hands_arm_check_is_wave_gated_for_older_saves() {
+        let old_wave = Wave::of_release("0.284.0").unwrap();
+        for id in ["shield_wooden", "briefcase"] {
+            let mut w = start(old_wave);
+            w.injure(BodyPart::ArmL, 100).unwrap();
+            assert_eq!(w.working_arms(), 1);
+            let item = take(&mut w, id);
+            assert_eq!(w.wear_denial(item), None, "{id}");
+            assert!(matches!(
+                w.apply(Action::ToggleInstance(item)),
+                Outcome::Worn(_)
+            ));
         }
     }
 }
