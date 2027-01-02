@@ -31,6 +31,8 @@ mod alike;
 #[cfg(test)]
 mod chat;
 #[cfg(test)]
+mod diary;
+#[cfg(test)]
 mod nearby;
 
 use alike::{Lower, Remembered, Shown};
@@ -527,7 +529,8 @@ impl<'a> WireSnapshot<'a> {
             recipes,
             heard,
         } = snapshot;
-        // Both list data and the text screen can echo a draft. A V search
+        // Both list data and the text screen can echo a draft. Personal diary
+        // entries, drafts, and delete confirmations stay private. A V search
         // or priority also changes which items are shown or highlighted.
         // The selected creature's a/r buttons disclose personal rules.
         let private_query = redact_seed
@@ -538,6 +541,7 @@ impl<'a> WireSnapshot<'a> {
                         .as_ref()
                         .is_some_and(|edit| edit.char_limit.is_some())
                     || panel.id == crate::safe_mode::PANEL.id
+                    || panel.id == crate::view::diary::ID
                     || panel.id == crate::controls::look::LIST_ITEMS.id
                         && (panel.edit.is_some()
                             || !panel.filter.is_empty()
