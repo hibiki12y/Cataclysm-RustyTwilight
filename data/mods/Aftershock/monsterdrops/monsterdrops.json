@@ -87,5 +87,18 @@
       { "group": "military", "prob": 50 },
       { "group": "mil_food", "prob": 100 }
     ]
+  },
+  {
+    "type": "item_group",
+    "id": "afs_uplift_jackalope_drops",
+    "subtype": "collection",
+    "entries": [
+      { "item": "runner_bag", "prob": 70 },
+      { "item": "pants_cargo", "prob": 80 },
+      { "item": "jacket_windbreaker", "prob": 50 },
+      { "item": "afs_calorie_pill", "prob": 60 },
+      { "item": "canteen", "prob": 50 },
+      { "item": "binoculars", "prob": 25 }
+    ]
   }
 ]

@@ -35,6 +35,26 @@
     "memorial_message": "Went extinct."
   },
   {
+    "type": "mutation_category",
+    "id": "JACKALOPE",
+    "name": "Jackalope",
+    "threshold_mut": "THRESH_JACKALOPE",
+    "mutagen_message": "Your calves coil like springs, and a sudden itch blooms across your brow.",
+    "iv_message": "Every faint sound in the room snaps into razor-sharp focus as your pulse races.",
+    "memorial_message": "Outran the end of the world."
+  },
+  {
+    "type": "mutation",
+    "id": "THRESH_JACKALOPE",
+    "name": { "str": "Jackalope" },
+    "points": 1,
+    "description": "Engineered as frontier couriers and wilderness scouts, your uplifted lagomorph lineage has awakened in full.  With keen ears, spring-loaded stride, and a proud rack of antlers, nothing catches you unless you let it.",
+    "valid": false,
+    "profession": true,
+    "purifiable": false,
+    "threshold": true
+  },
+  {
     "type": "mutation",
     "id": "THRESH_MASTODON",
     "name": { "str": "Killophant" },
@@ -356,7 +376,7 @@
     "type": "mutation",
     "id": "VEGETARIAN",
     "copy-from": "VEGETARIAN",
-    "extend": { "category": [ "MASTODON" ] }
+    "extend": { "category": [ "MASTODON", "JACKALOPE" ] }
   },
   {
     "type": "mutation",
@@ -392,7 +412,7 @@
     "type": "mutation",
     "id": "LIGHTFUR",
     "copy-from": "LIGHTFUR",
-    "extend": { "category": [ "MASTODON" ] }
+    "extend": { "category": [ "MASTODON", "JACKALOPE" ] }
   },
   {
     "type": "mutation",
@@ -438,7 +458,7 @@
     "type": "mutation",
     "id": "GRAZER",
     "copy-from": "GRAZER",
-    "extend": { "category": [ "MASTODON" ] }
+    "extend": { "category": [ "MASTODON", "JACKALOPE" ], "threshreq": [ "THRESH_JACKALOPE" ] }
   },
   {
     "type": "mutation",
@@ -608,7 +628,7 @@
     "type": "mutation",
     "id": "HERBIVORE",
     "copy-from": "HERBIVORE",
-    "extend": { "category": [ "MASTODON" ] }
+    "extend": { "category": [ "MASTODON", "JACKALOPE" ] }
   },
   {
     "type": "mutation",
@@ -655,5 +675,323 @@
     "valid": false,
     "purifiable": false,
     "profession": true
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_JACKALOPE_EARS",
+    "name": { "str": "Jackalope Ears" },
+    "points": 2,
+    "visibility": 9,
+    "ugliness": -1,
+    "description": "Tall, swiveling hare ears crown your head, tuned by uplift engineering to pick up distant footsteps and engine hum long before human ears could.",
+    "types": [ "EARS" ],
+    "changes_to": [ "AFS_ACOUSTIC_SENTRY" ],
+    "cancels": [ "BADHEARING" ],
+    "category": [ "JACKALOPE" ],
+    "hearing_modifier": 1.85,
+    "flags": [ "FURRY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_ACOUSTIC_SENTRY",
+    "name": { "str": "Acoustic Reflexes" },
+    "points": 3,
+    "visibility": 9,
+    "ugliness": -1,
+    "description": "Your long ears twitch independently at every breeze and rustle, triangulating threats in total darkness.  Hearing is dramatically enhanced and Perception + 2.",
+    "types": [ "EARS" ],
+    "prereqs": [ "AFS_JACKALOPE_EARS" ],
+    "prereqs2": [ "GOODHEARING" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "cancels": [ "BADHEARING" ],
+    "category": [ "JACKALOPE" ],
+    "hearing_modifier": 2.25,
+    "flags": [ "FURRY" ],
+    "mut_enchantments": [ { "values": [ { "value": "PERCEPTION_PERMANENT", "add": 2 } ] } ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_SPRING_LEGS",
+    "name": { "str": "Spring-Loaded Legs" },
+    "points": 3,
+    "visibility": 3,
+    "ugliness": 1,
+    "description": "Elongated tendons and springy muscle fibers in your legs let you clear brush and rubble effortlessly, increasing flat-ground speed by 20% and reducing obstacle costs and fall damage.",
+    "types": [ "RUNNING" ],
+    "prereqs": [ "FLEET" ],
+    "changes_to": [ "AFS_BOUNDING_STRIDE" ],
+    "cancels": [ "BADKNEES", "SLOWRUNNER", "PONDEROUS1" ],
+    "category": [ "JACKALOPE" ],
+    "movecost_flatground_modifier": 0.8,
+    "movecost_obstacle_modifier": 0.75,
+    "falling_damage_multiplier": 0.8
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_BOUNDING_STRIDE",
+    "name": { "str": "Bounding Stride" },
+    "points": 4,
+    "visibility": 4,
+    "ugliness": 1,
+    "description": "Your powerful digitigrade hind legs launch you forward in huge, effortless bounds.  You move 35% faster on flat ground, vault obstacles twice as fast, take 40% less fall damage, and recover stamina faster.",
+    "types": [ "RUNNING" ],
+    "prereqs": [ "AFS_SPRING_LEGS" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "cancels": [ "BADKNEES", "SLOWRUNNER", "PONDEROUS1", "PONDEROUS2" ],
+    "category": [ "JACKALOPE" ],
+    "movecost_flatground_modifier": 0.65,
+    "movecost_obstacle_modifier": 0.5,
+    "falling_damage_multiplier": 0.6,
+    "stamina_regen_modifier": 0.15
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_JACKALOPE_PAWS",
+    "name": { "str": "Hind-Kick Feet" },
+    "points": -1,
+    "visibility": 3,
+    "ugliness": 1,
+    "mixed_effect": true,
+    "description": "Your feet have lengthened into heavy, furred lagomorph paws built for explosive sprints and punishing kicks.  They provide 2 bash armor, warmth, wet protection, and a fierce kicking attack, though normal shoes no longer fit.",
+    "types": [ "LEGS" ],
+    "category": [ "JACKALOPE" ],
+    "wet_protection": [ { "part": "foot_l", "neutral": 10 }, { "part": "foot_r", "neutral": 10 } ],
+    "restricts_gear": [ "foot_l", "foot_r" ],
+    "allowed_items": [ "ALLOWS_HOOVES" ],
+    "bodytemp_modifiers": [ 50, 100 ],
+    "armor": [ { "parts": [ "foot_l", "foot_r" ], "bash": 2 } ],
+    "flags": [ "FURRY" ],
+    "attacks": {
+      "attack_text_u": "You lash out at %s with a thunderous hind kick",
+      "attack_text_npc": "%1$s lashes out at %2$s with a thunderous hind kick",
+      "chance": 22,
+      "base_damage": { "damage_type": "bash", "amount": 8 },
+      "strength_damage": { "damage_type": "bash", "amount": 1.5 }
+    }
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_JACKALOPE_TAIL",
+    "name": { "str": "Cotton Tail" },
+    "points": 0,
+    "visibility": 2,
+    "ugliness": -1,
+    "description": "A plump, snow-white puff of a tail sits at the base of your spine.  It bobs cheerfully whenever you sprint.",
+    "types": [ "TAIL" ],
+    "cancels": [ "TAIL_STUB", "TAIL_RABBIT" ],
+    "category": [ "JACKALOPE" ],
+    "flags": [ "FURRY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_ANTLER_BUDS",
+    "name": { "str": "Antler Buds" },
+    "points": 0,
+    "visibility": 3,
+    "ugliness": 1,
+    "description": "Two velvety bony nubs protrude from your forehead, marking the early stages of a jackalope's signature rack.",
+    "changes_to": [ "AFS_JACKALOPE_ANTLERS" ],
+    "category": [ "JACKALOPE" ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_JACKALOPE_ANTLERS",
+    "name": { "str": "Jackalope Antlers" },
+    "points": 1,
+    "visibility": 8,
+    "ugliness": 0,
+    "mixed_effect": true,
+    "description": "A sleek pair of forked pronghorn antlers rises cleanly from your brow.  They deliver a sharp goring headbutt in melee, though rigid helmets can no longer fit over them.",
+    "types": [ "HORNS" ],
+    "prereqs": [ "AFS_ANTLER_BUDS", "HEADBUMPS" ],
+    "changes_to": [ "AFS_CROWN_ANTLERS" ],
+    "restricts_gear": [ "head" ],
+    "allow_soft_gear": true,
+    "allowed_items": [ "ALLOWS_HORNS" ],
+    "category": [ "JACKALOPE" ],
+    "attacks": {
+      "attack_text_u": "You gore %s with your antlers",
+      "attack_text_npc": "%1$s gores %2$s with their antlers",
+      "chance": 20,
+      "base_damage": [ { "damage_type": "stab", "amount": 8 }, { "damage_type": "bash", "amount": 6 } ]
+    }
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_CROWN_ANTLERS",
+    "name": { "str": "Crowned Pronghorn Antlers" },
+    "points": 2,
+    "visibility": 10,
+    "ugliness": -1,
+    "mixed_effect": true,
+    "description": "A regal, sweeping rack of razor-tined antlers crowns your head, turning heads wherever you go.  They deliver devastating goring strikes in close quarters, though rigid headgear cannot fit.",
+    "types": [ "HORNS" ],
+    "prereqs": [ "AFS_JACKALOPE_ANTLERS" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "restricts_gear": [ "head" ],
+    "allow_soft_gear": true,
+    "allowed_items": [ "ALLOWS_HORNS" ],
+    "social_modifiers": { "intimidate": 6, "persuade": 4 },
+    "category": [ "JACKALOPE" ],
+    "attacks": {
+      "attack_text_u": "You drive your crowned antlers into %s",
+      "attack_text_npc": "%1$s drives their crowned antlers into %2$s",
+      "chance": 25,
+      "base_damage": [ { "damage_type": "stab", "amount": 18 }, { "damage_type": "bash", "amount": 10 } ]
+    }
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_WINTER_COAT",
+    "name": { "str": "Alpine Coat" },
+    "points": 3,
+    "visibility": 10,
+    "ugliness": 1,
+    "bodytemp_modifiers": [ 1000, 2200 ],
+    "bodytemp_sleep": 600,
+    "description": "A plush, dense winter hare coat insulates your entire body against bitter cold while cushioning blows with natural resilience.",
+    "types": [ "SKIN" ],
+    "prereqs": [ "RABBIT_FUR", "FUR" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "category": [ "JACKALOPE" ],
+    "flags": [ "FURRY" ],
+    "armor": [
+      {
+        "parts": [ "torso", "head", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r", "foot_l", "foot_r", "mouth" ],
+        "bash": 2,
+        "cut": 1
+      }
+    ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_HYPER_REFLEXES",
+    "name": { "str": "Hair-Trigger Reflexes" },
+    "points": 3,
+    "description": "Engineered courier nerves fire before conscious thought catches up.  Dexterity + 3 and +2 to dodge.",
+    "prereqs": [ "QUICK" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "category": [ "JACKALOPE" ],
+    "dodge_modifier": 2,
+    "mut_enchantments": [ { "values": [ { "value": "DEXTERITY_PERMANENT", "add": 3 } ] } ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_FORAGER_INSTINCT",
+    "name": { "str": "Frontier Forager" },
+    "points": 2,
+    "description": "Your keen wilderness instincts and efficient herbivorous metabolism let you range farther on less food and spot distant landmarks across the overmap.",
+    "prereqs": [ "HERBIVORE" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "category": [ "JACKALOPE" ],
+    "metabolism_modifier": -0.25,
+    "overmap_sight": 4
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_SKITTISH",
+    "name": { "str": "Skittish" },
+    "points": -2,
+    "description": "Prey instincts make you jumpy around sudden noises and aggressive strangers.  Others rarely find you intimidating.",
+    "changes_to": [ "AFS_PREY_INSTINCT" ],
+    "social_modifiers": { "intimidate": -15 },
+    "category": [ "JACKALOPE" ]
+  },
+  {
+    "type": "mutation",
+    "id": "AFS_PREY_INSTINCT",
+    "name": { "str": "Bolt Reflex" },
+    "points": -1,
+    "mixed_effect": true,
+    "description": "Deep-seated lagomorph survival instincts keep you perpetually poised to bolt.  You have a hard time intimidating anyone, but your baseline reaction speed is 8% faster.",
+    "prereqs": [ "AFS_SKITTISH" ],
+    "threshreq": [ "THRESH_JACKALOPE" ],
+    "social_modifiers": { "intimidate": -20, "persuade": 5 },
+    "speed_modifier": 1.08,
+    "category": [ "JACKALOPE" ]
+  },
+  {
+    "type": "mutation",
+    "id": "FLEET",
+    "copy-from": "FLEET",
+    "extend": { "category": [ "JACKALOPE" ], "changes_to": [ "AFS_SPRING_LEGS" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "GOODHEARING",
+    "copy-from": "GOODHEARING",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "QUICK",
+    "copy-from": "QUICK",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "DEFT",
+    "copy-from": "DEFT",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "LIGHTSTEP",
+    "copy-from": "LIGHTSTEP",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "RABBIT_FUR",
+    "copy-from": "RABBIT_FUR",
+    "extend": { "category": [ "JACKALOPE" ], "changes_to": [ "AFS_WINTER_COAT" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "JITTERY",
+    "copy-from": "JITTERY",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "LIGHT_BONES",
+    "copy-from": "LIGHT_BONES",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "WHISKERS",
+    "copy-from": "WHISKERS",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "NIGHTVISION",
+    "copy-from": "NIGHTVISION",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "SMALL",
+    "copy-from": "SMALL",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "SMALL_OK",
+    "copy-from": "SMALL_OK",
+    "extend": { "category": [ "JACKALOPE" ], "threshreq": [ "THRESH_JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "GOODCARDIO",
+    "copy-from": "GOODCARDIO",
+    "extend": { "category": [ "JACKALOPE" ] }
+  },
+  {
+    "type": "mutation",
+    "id": "GOODCARDIO2",
+    "copy-from": "GOODCARDIO2",
+    "extend": { "category": [ "JACKALOPE" ], "threshreq": [ "THRESH_JACKALOPE" ] }
   }
 ]

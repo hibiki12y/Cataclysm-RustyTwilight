@@ -67,5 +67,41 @@
     ],
     "category": "MASTODON",
     "strength": 4
+  },
+  {
+    "type": "dream",
+    "messages": [
+      "You dream of darting across moonlit sagebrush, the ground springing eagerly beneath your feet.",
+      "Every distant snap of a twig jolts you awake in your dream, ears straining toward the horizon."
+    ],
+    "category": "JACKALOPE",
+    "strength": 1
+  },
+  {
+    "type": "dream",
+    "messages": [
+      "You bound effortlessly over rusted highway dividers while corporate drones whine impotently far behind you.  Wind whistles through tall, velvety ears.",
+      "Your brow feels pleasantly heavy in the dream, crowned with branching bone as you pause on a ridge to listen to the whole valley breathe."
+    ],
+    "category": "JACKALOPE",
+    "strength": 2
+  },
+  {
+    "type": "dream",
+    "messages": [
+      "A pack of sluggish predators lunges from the treeline, but you are already ten paces past them, kicking snow in their faces and wheeling around with antlers lowered to finish the straggler.",
+      "You dream of courier satchels slung over winter-white fur, racing messages between hidden nature-preserve enclaves faster than any road vehicle could dare.  Waking up makes your limbs feel cramped and painfully slow."
+    ],
+    "category": "JACKALOPE",
+    "strength": 3
+  },
+  {
+    "type": "dream",
+    "messages": [
+      "You stand atop a windswept ridge beneath a crisp frontier sky, crowned in razor-tined antlers and wrapped in alpine fur.  Every trail, shortcut, and hiding place for miles sings in your ears—and nothing alive or dead can catch you.",
+      "The world may belong to the monsters now, but the open wilderness belongs to the swift.  Your legs itch to run until dawn."
+    ],
+    "category": "JACKALOPE",
+    "strength": 4
   }
 ]

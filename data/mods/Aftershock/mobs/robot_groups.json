@@ -50,6 +50,7 @@
       { "monster": "mon_milbot_308", "freq": 1, "cost_multiplier": 20 },
       { "monster": "mon_milbot_8x40mm", "freq": 1, "cost_multiplier": 10 },
       { "monster": "mon_milbot_needle", "freq": 1, "cost_multiplier": 10 },
+      { "monster": "mon_milbot_40mm", "freq": 1, "cost_multiplier": 20 },
       { "monster": "mon_advbot_laser", "freq": 2, "cost_multiplier": 20 },
       { "monster": "mon_medibot", "freq": 3, "cost_multiplier": 3 }
     ]
@@ -67,6 +68,7 @@
       { "monster": "mon_milbot_308", "freq": 10, "cost_multiplier": 0 },
       { "monster": "mon_milbot_8x40mm", "freq": 10, "cost_multiplier": 0 },
       { "monster": "mon_milbot_needle", "freq": 10, "cost_multiplier": 0 },
+      { "monster": "mon_milbot_40mm", "freq": 5, "cost_multiplier": 0 },
       { "monster": "mon_milbot_flame", "freq": 1, "cost_multiplier": 0 },
       { "monster": "mon_advbot_laser", "freq": 20, "cost_multiplier": 0 },
       { "monster": "mon_advbot_plasma", "freq": 1, "cost_multiplier": 0 },
@@ -141,6 +143,7 @@
     "type": "monstergroup",
     "name": "GROUP_ROBOTS_MIL",
     "monsters": [
+      { "monster": "mon_milbot_40mm", "freq": 10, "cost_multiplier": 0 },
       { "monster": "mon_tripod", "freq": 10, "cost_multiplier": 0 },
       { "monster": "mon_chickenbot", "freq": 10, "cost_multiplier": 0 },
       { "monster": "mon_tankbot", "freq": 5, "cost_multiplier": 0 }

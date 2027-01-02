@@ -13,5 +13,20 @@
     "type": "construction_group",
     "id": "place_afs_metal_rig",
     "name": "Place MetalMaster forge buddy"
+  },
+  {
+    "type": "construction_group",
+    "id": "install_afs_quantum_solar_panel",
+    "name": "Install quantum solar panel"
+  },
+  {
+    "type": "construction_group",
+    "id": "place_afs_titanium_workbench",
+    "name": "Build grid titanium workbench"
+  },
+  {
+    "type": "construction_group",
+    "id": "place_afs_atomic_charger",
+    "name": "Install grid atomic recharging station"
   }
 ]

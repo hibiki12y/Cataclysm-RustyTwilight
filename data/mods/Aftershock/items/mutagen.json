@@ -38,5 +38,26 @@
     "description": "An extremely rare mutagen cocktail, it seeks to cure what's deep inside.",
     "price": "5 kUSD",
     "use_action": { "type": "mutagen", "mutation_category": "MASTODON" }
+  },
+  {
+    "id": "iv_mutagen_jackalope",
+    "copy-from": "iv_mutagen_flavor",
+    "type": "COMESTIBLE",
+    "name": { "str": "jackalope serum" },
+    "description": "A super-concentrated uplift serum engineered from frontier courier stock, shimmering pale silver-green in its vial.  You need a syringe to inject it.",
+    "price": "8 kUSD",
+    "color": "light_green",
+    "healthy": -3,
+    "use_action": { "type": "mutagen_iv", "mutation_category": "JACKALOPE" }
+  },
+  {
+    "id": "mutagen_jackalope",
+    "copy-from": "mutagen_flavor",
+    "type": "COMESTIBLE",
+    "name": { "str": "jackalope mutagen" },
+    "description": "A crisp, herbal-scented uplift mutagen laced with synthetic lagomorph and pronghorn growth factors.",
+    "price": "4 kUSD",
+    "color": "light_green",
+    "use_action": { "type": "mutagen", "mutation_category": "JACKALOPE" }
   }
 ]

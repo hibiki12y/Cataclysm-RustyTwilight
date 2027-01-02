@@ -2,7 +2,14 @@
   {
     "id": "city_vehicles",
     "type": "vehicle_group",
-    "vehicles": [ [ "afs_sports_bike", 300 ] ]
+    "vehicles": [
+      [ "afs_sports_bike", 300 ],
+      [ "car_atomic", 1000 ],
+      [ "suv_atomic", 1000 ],
+      [ "compact_atomic", 500 ],
+      [ "robotic_taxi", 300 ],
+      [ "armored_robot_carrier", 100 ]
+    ]
   },
   {
     "id": "suburban_home",
@@ -20,7 +27,8 @@
       [ "car_atomic", 1000 ],
       [ "car_sports_atomic", 100 ],
       [ "suv_atomic", 1000 ],
-      [ "compact_atomic", 300 ]
+      [ "compact_atomic", 300 ],
+      [ "robotic_taxi", 100 ]
     ]
   },
   {
@@ -47,7 +55,15 @@
   {
     "id": "highway",
     "type": "vehicle_group",
-    "vehicles": [ [ "afs_electric_semi", 300 ], [ "afs_gas_tanker", 250 ], [ "afs_water_tanker", 200 ] ]
+    "vehicles": [
+      [ "afs_electric_semi", 300 ],
+      [ "afs_gas_tanker", 250 ],
+      [ "afs_water_tanker", 200 ],
+      [ "car_atomic", 1500 ],
+      [ "suv_atomic", 1500 ],
+      [ "compact_atomic", 300 ],
+      [ "armored_robot_carrier", 100 ]
+    ]
   },
   {
     "id": "afs_lab_cars",
@@ -60,19 +76,9 @@
     "vehicles": [ [ "welding_cart", 5 ], [ "engine_crane", 3 ], [ "portable_generator", 8 ] ]
   },
   {
-    "id": "city_vehicles",
-    "type": "vehicle_group",
-    "vehicles": [ [ "car_atomic", 1000 ], [ "suv_atomic", 1000 ], [ "compact_atomic", 500 ] ]
-  },
-  {
     "id": "city_pileup",
     "type": "vehicle_group",
-    "vehicles": [ [ "car_atomic", 1000 ], [ "suv_atomic", 1000 ], [ "compact_atomic", 300 ] ]
-  },
-  {
-    "id": "highway",
-    "type": "vehicle_group",
-    "vehicles": [ [ "car_atomic", 1500 ], [ "suv_atomic", 1500 ], [ "compact_atomic", 300 ] ]
+    "vehicles": [ [ "car_atomic", 1000 ], [ "suv_atomic", 1000 ], [ "compact_atomic", 300 ], [ "robotic_taxi", 500 ] ]
   },
   {
     "type": "vehicle_group",
@@ -81,27 +87,7 @@
   },
   {
     "type": "vehicle_group",
-    "id": "city_vehicles",
-    "vehicles": [ [ "robotic_taxi", 300 ], [ "armored_robot_carrier", 100 ] ]
-  },
-  {
-    "type": "vehicle_group",
-    "id": "city_pileup",
-    "vehicles": [ [ "robotic_taxi", 500 ] ]
-  },
-  {
-    "type": "vehicle_group",
-    "id": "highway",
-    "vehicles": [ [ "armored_robot_carrier", 100 ] ]
-  },
-  {
-    "type": "vehicle_group",
     "id": "military_vehicles",
-    "vehicles": [ [ "armored_robot_carrier", 200 ] ]
-  },
-  {
-    "type": "vehicle_group",
-    "id": "parkinglot",
-    "vehicles": [ [ "robotic_taxi", 100 ] ]
+    "vehicles": [ [ "armored_robot_carrier", 200 ], [ "humvee_gl", 150 ] ]
   }
 ]
