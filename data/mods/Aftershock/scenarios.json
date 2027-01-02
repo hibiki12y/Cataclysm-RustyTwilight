@@ -26,7 +26,13 @@
     "copy-from": "lab_chal",
     "type": "scenario",
     "extend": {
-      "professions": [ "afs_vatgrown_bodyguard", "afs_cryosleep_survivor", "afs_holo_fighter", "afs_mastadon_swat" ],
+      "professions": [
+        "afs_vatgrown_bodyguard",
+        "afs_cryosleep_survivor",
+        "afs_holo_fighter",
+        "afs_mastadon_swat",
+        "afs_jackalope_courier"
+      ],
       "bionics": [ "afs_bio_wind_turbine" ]
     },
     "id": "lab_chal"
@@ -67,7 +73,7 @@
   {
     "copy-from": "mutant",
     "type": "scenario",
-    "extend": { "professions": [ "afs_vatgrown_bodyguard" ] },
+    "extend": { "professions": [ "afs_vatgrown_bodyguard", "afs_mastadon_swat", "afs_jackalope_courier" ] },
     "id": "mutant"
   },
   {
@@ -89,6 +95,22 @@
     "points": 1,
     "description": "During the riots and chaos, you hid in a robot dispatch center hoping the robots would protect you, but they may prove more dangerous than the zombies.",
     "allowed_locs": [ "sloc_robot_dispatch" ],
+    "professions": [
+      "unemployed",
+      "afs_cbm_engineer",
+      "afs_radio_technician",
+      "afs_wraitheon_executive",
+      "afs_affluent_executive",
+      "afs_holo_fighter",
+      "afs_bio_operator",
+      "afs_mastadon_swat",
+      "afs_jackalope_courier",
+      "bionic_labtech",
+      "bionic_worker",
+      "security",
+      "mechanic",
+      "electrician"
+    ],
     "flags": [ "CITY_START" ],
     "start_name": "Robot Dispatch"
   }

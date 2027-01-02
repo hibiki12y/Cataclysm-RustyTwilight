@@ -209,5 +209,53 @@
       "PUSH_MON",
       "PUSH_VEH"
     ]
+  },
+  {
+    "id": "mon_zombie_jackalope",
+    "type": "MONSTER",
+    "name": { "str": "zombified jackalope" },
+    "description": "Once an agile uplifted courier, this undead lagomorph now bounds hungrily through the ruins on tattered paws, its ragged antlers slick with dark ichor.",
+    "default_faction": "zombie",
+    "bodytype": "human",
+    "categories": [ "CLASSIC" ],
+    "species": [ "ZOMBIE", "UPLIFT" ],
+    "looks_like": "mon_zombie_runner",
+    "diff": 4,
+    "volume": "48 L",
+    "weight": "52 kg",
+    "hp": 105,
+    "speed": 155,
+    "material": [ "flesh" ],
+    "symbol": "Z",
+    "color": "light_gray_magenta",
+    "aggression": 100,
+    "morale": 100,
+    "melee_skill": 5,
+    "melee_dice": 2,
+    "melee_dice_sides": 6,
+    "melee_cut": 4,
+    "dodge": 5,
+    "vision_day": 30,
+    "vision_night": 8,
+    "harvest": "zombie_fur",
+    "special_attacks": [
+      { "type": "leap", "cooldown": 5, "move_cost": 120, "max_range": 4, "min_consider_range": 2 },
+      [ "scratch", 15 ]
+    ],
+    "death_drops": "afs_uplift_jackalope_drops",
+    "death_function": [ "NORMAL" ],
+    "flags": [
+      "SEES",
+      "HEARS",
+      "GOODHEARING",
+      "STUMBLES",
+      "WARM",
+      "BASHES",
+      "GROUP_BASH",
+      "POISON",
+      "NO_BREATHE",
+      "REVIVES",
+      "PUSH_MON"
+    ]
   }
 ]

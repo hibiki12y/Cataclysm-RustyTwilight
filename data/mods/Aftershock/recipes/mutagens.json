@@ -59,5 +59,42 @@
     "book_learn": [ [ "millyficents_diary", 9 ] ],
     "qualities": [ { "id": "CHEM", "level": 3 } ],
     "components": [ [ [ "mutagen_migo", 2 ] ], [ [ "afs_biomaterial_1", 4 ] ], [ [ "syringe", 1 ] ] ]
+  },
+  {
+    "type": "recipe",
+    "result": "mutagen_jackalope",
+    "category": "CC_CHEM",
+    "subcategory": "CSC_CHEM_MUTAGEN",
+    "skill_used": "cooking",
+    "skills_required": [ "firstaid", 5 ],
+    "difficulty": 7,
+    "time": "25 m",
+    "tools": [ [ [ "surface_heat", 30, "LIST" ] ] ],
+    "book_learn": [ [ "recipe_uplift", 7 ] ],
+    "qualities": [ { "id": "CHEM", "level": 3 } ],
+    "components": [
+      [ [ "mutagen", 1 ] ],
+      [ [ "afs_biomaterial_2", 2 ], [ "afs_biomaterial_3", 1 ] ],
+      [ [ "carrot", 3 ], [ "irradiated_carrot", 1 ], [ "raw_fur", 2 ] ]
+    ]
+  },
+  {
+    "type": "recipe",
+    "result": "iv_mutagen_jackalope",
+    "category": "CC_CHEM",
+    "subcategory": "CSC_CHEM_MUTAGEN",
+    "skill_used": "cooking",
+    "skills_required": [ "firstaid", 6 ],
+    "difficulty": 8,
+    "time": "90 m",
+    "tools": [ [ [ "surface_heat", 30, "LIST" ] ] ],
+    "book_learn": [ [ "recipe_uplift", 7 ] ],
+    "qualities": [ { "id": "CHEM", "level": 3 } ],
+    "components": [
+      [ [ "mutagen_jackalope", 2 ] ],
+      [ [ "afs_biomaterial_3", 2 ] ],
+      [ [ "mutagen_rabbit", 1 ], [ "afs_biomaterial_5", 1 ] ],
+      [ [ "syringe", 1 ] ]
+    ]
   }
 ]
