@@ -186,6 +186,9 @@ impl Nearby {
             monsters.take(1)?;
             let mut state = arrival.state;
             state.position = at;
+            if let Some((_, place)) = &mut state.mission {
+                *place = [ox + i32::from(at.x), oy + i32::from(at.y), z];
+            }
             occupied.insert(at);
             self.actors
                 .monsters
@@ -252,5 +255,203 @@ impl super::BnSave {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::BnSave;
+    use crate::{catalog::checkout::data, World};
+    use serde_json::{json, Value};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    struct TempBnWorld(PathBuf);
+
+    impl Drop for TempBnWorld {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl TempBnWorld {
+        fn new(active_monsters: Value, stair_monsters: Value) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "crt-bn-stair-mission-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(dir.join("maps/3.3.0")).unwrap();
+            let sav = json!({
+                "turn": 1000,
+                "calendar_start": 0,
+                "player": {
+                    "id": 1,
+                    "name": "Tester",
+                    "abs_pos": [2400, 2400, 0],
+                    "str_max": 8,
+                    "dex_max": 8,
+                    "int_max": 8,
+                    "per_max": 8,
+                    "stamina": 8000,
+                    "stored_calories": 17500,
+                    "body": {
+                        "head": {"hp_cur": 84, "hp_max": 84},
+                        "torso": {"hp_cur": 84, "hp_max": 84},
+                        "arm_l": {"hp_cur": 84, "hp_max": 84},
+                        "arm_r": {"hp_cur": 84, "hp_max": 84},
+                        "leg_l": {"hp_cur": 84, "hp_max": 84},
+                        "leg_r": {"hp_cur": 84, "hp_max": 84}
+                    }
+                },
+                "active_monsters": active_monsters,
+                "stair_monsters": stair_monsters
+            });
+            fs::write(dir.join("test.sav"), format!("# version 30\n{sav}\n")).unwrap();
+            let chunks = json!([{
+                "version": 30,
+                "coordinates": [200, 200, 0],
+                "terrain": [["t_floor", 144]]
+            }]);
+            fs::write(dir.join("maps/3.3.0/100.100.0.map"), chunks.to_string()).unwrap();
+            let om = json!({ "layers": vec![json!([["field", 180 * 180]]); 21] });
+            fs::write(dir.join("o.0.0"), format!("# version 30\n{om}\n")).unwrap();
+            Self(dir)
+        }
+
+        fn load(&self) -> anyhow::Result<BnSave> {
+            BnSave::load_world(&self.0.join("test.sav"), data())
+        }
+    }
+
+    fn start_world(save: &BnSave) -> World<'static> {
+        let cat = data();
+        let mut w = save.build_nearby(cat).unwrap();
+        w.import_bn_save(save).unwrap();
+        w.enable_vehicles(cat.vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        w
+    }
+
+    /// Mission-target monsters in `stair_monsters` must update their recorded
+    /// mission coordinates to the actual placed square on the survivor's floor
+    /// (covering different `z`, occupied same-floor squares, and both combined)
+    /// so world import, JSON round-trip, and snapshot reload succeed (`#625`).
+    #[test]
+    fn stair_monster_mission_target_relocates_to_placed_floor_square() {
+        let cases = [
+            (
+                "different_z",
+                json!([]),
+                json!([{"typeid": "mon_zombie", "pos_abs": [2401, 2401, -1], "hp": 80, "mission_id": 1}]),
+                1usize,
+                false,
+            ),
+            (
+                "occupied_player_same_z",
+                json!([]),
+                json!([{"typeid": "mon_zombie", "pos_abs": [2400, 2400, 0], "hp": 80, "mission_id": 2}]),
+                1usize,
+                true,
+            ),
+            (
+                "different_z_and_occupied_monster",
+                json!([{"typeid": "mon_zombie", "pos_abs": [2401, 2401, 0], "hp": 50}]),
+                json!([{"typeid": "mon_zombie", "pos_abs": [2401, 2401, -1], "hp": 80, "mission_id": 3}]),
+                2usize,
+                true,
+            ),
+            (
+                "free_same_z_control",
+                json!([]),
+                json!([{"typeid": "mon_zombie", "pos_abs": [2401, 2401, 0], "hp": 80, "mission_id": 4}]),
+                1usize,
+                false,
+            ),
+        ];
+        for (label, active, stairs, expected_count, must_relocate) in cases {
+            let files = TempBnWorld::new(active, stairs);
+            let save = files
+                .load()
+                .unwrap_or_else(|e| panic!("{label}: load_world failed: {e:#}"));
+            let area = save.nearby.as_ref().unwrap();
+            assert_eq!(area.actors.states.len(), expected_count, "{label}");
+            let arrived = area.actors.states.last().unwrap();
+            let (uid, mission_abs) = arrived.mission.expect("arrived stair monster mission");
+            assert!(uid > 0, "{label}");
+            assert_eq!(mission_abs[2], area.origin[2], "{label}: wrong z");
+            assert_eq!(
+                area.local(mission_abs),
+                Some(arrived.position),
+                "{label}: mission position must match placed local position"
+            );
+            if must_relocate {
+                assert_ne!(
+                    arrived.position,
+                    area.local([2400, 2400, 0]).unwrap(),
+                    "{label}: must not sit on player"
+                );
+                if expected_count == 2 {
+                    assert_ne!(
+                        arrived.position, area.actors.states[0].position,
+                        "{label}: must not overlap standing monster"
+                    );
+                }
+            }
+
+            // JSON round-trip and live World snapshot round-trip stay valid.
+            let copy: BnSave =
+                serde_json::from_value(serde_json::to_value(&save).unwrap()).unwrap();
+            copy.validate().unwrap();
+            let world = start_world(&copy);
+            assert_eq!(world.monsters().len(), expected_count, "{label}");
+            let live = world
+                .monsters()
+                .iter()
+                .find(|m| m.native.as_ref().and_then(|n| n.mission) == Some((uid, mission_abs)))
+                .unwrap_or_else(|| panic!("{label}: missing live mission monster"));
+            assert_eq!(live.position, arrived.position, "{label}");
+            let mut restored = start_world(&copy);
+            restored
+                .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!("single zone"))
+                .unwrap();
+        }
+    }
+
+    /// Invalid `mission_id` values in `stair_monsters` and tampered saved
+    /// mission coordinates must still be rejected by validation (`#625`).
+    #[test]
+    fn stair_monster_mission_validation_still_rejects_bad_ids_and_tampered_position() {
+        for bad_uid in [0, -2] {
+            let files = TempBnWorld::new(
+                json!([]),
+                json!([{"typeid": "mon_zombie", "pos_abs": [2401, 2401, -1], "hp": 80, "mission_id": bad_uid}]),
+            );
+            let err = files.load().unwrap_err();
+            assert!(
+                err.to_string().contains("invalid BN monster mission"),
+                "uid={bad_uid}: unexpected error: {err:#}"
+            );
+        }
+
+        let files = TempBnWorld::new(
+            json!([]),
+            json!([{"typeid": "mon_zombie", "pos_abs": [2401, 2401, 0], "hp": 80, "mission_id": 1}]),
+        );
+        let save = files.load().unwrap();
+        let mut tampered = serde_json::to_value(&save).unwrap();
+        tampered["nearby"]["actors"]["states"][0]["mission"] = json!([1, [2401, 2401, -1]]);
+        let bad: BnSave = serde_json::from_value(tampered).unwrap();
+        let err = bad.validate().unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("invalid BN monster mission position"),
+            "unexpected tampered error: {err:#}"
+        );
     }
 }
