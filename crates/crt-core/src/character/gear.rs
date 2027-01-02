@@ -742,6 +742,10 @@ pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
         "forbidden_traits",
         "forced_traits",
         "allowed_traits",
+        "bionics",
+        "forced_bionics",
+        "forbidden_bionics",
+        "forbidden_spells",
         "types",
         "cancels",
         "changes_to",
@@ -769,6 +773,51 @@ pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
             values.retain(|v| !exclude.contains(v));
         }
         child[field] = serde_json::to_value(values)?;
+    }
+    let (add, remove) = (child["extend"].get("spells"), child["delete"].get("spells"));
+    if add.is_some() || remove.is_some() {
+        if child["type"] == "scenario" {
+            let mut values: Vec<String> = child
+                .get("spells")
+                .map(ordered_strings)
+                .transpose()?
+                .unwrap_or_default();
+            if let Some(extra) = add {
+                for name in ordered_strings(extra)? {
+                    if !values.contains(&name) {
+                        values.push(name);
+                    }
+                }
+            }
+            if let Some(deleted) = remove {
+                let exclude = crate::catalog::string_set(deleted)?;
+                values.retain(|v| !exclude.contains(v));
+            }
+            child["spells"] = serde_json::to_value(values)?;
+        } else if child["type"] == "profession" {
+            let mut entries = child["spells"].as_array().cloned().unwrap_or_default();
+            if let Some(extra) = add {
+                entries.extend(
+                    extra
+                        .as_array()
+                        .map_or(std::slice::from_ref(extra), Vec::as_slice)
+                        .iter()
+                        .cloned(),
+                );
+            }
+            if let Some(deleted) = remove {
+                let exclude: BTreeSet<String> = deleted
+                    .as_array()
+                    .map_or(std::slice::from_ref(deleted), Vec::as_slice)
+                    .iter()
+                    .filter_map(|v| v.as_str().or_else(|| v["id"].as_str()))
+                    .map(str::to_owned)
+                    .collect();
+                entries
+                    .retain(|entry| !entry["id"].as_str().is_some_and(|id| exclude.contains(id)));
+            }
+            child["spells"] = Value::Array(entries);
+        }
     }
     Ok(())
 }
@@ -1030,5 +1079,55 @@ impl CharacterCatalog {
             }
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Scenario `copy-from` inheritance applies `extend` and `delete` to
+    /// `bionics`, `forced_bionics`, `forbidden_bionics`, `spells`, and
+    /// `forbidden_spells` so mod scenario extensions (Aftershock/Arcana) survive (#771).
+    #[test]
+    fn scenario_inherit_merges_bionics_and_spells_edits() {
+        let parent = json!({
+            "type": "scenario",
+            "id": "cyberpunk",
+            "bionics": ["bio_faraday", "bio_old"],
+            "forced_bionics": ["bio_power_storage"],
+            "forbidden_bionics": ["bio_bad"],
+            "spells": ["spell_base", "spell_drop"],
+            "forbidden_spells": ["spell_ban_a"]
+        });
+        let mut child = json!({
+            "type": "scenario",
+            "id": "cyberpunk",
+            "copy-from": "cyberpunk",
+            "extend": {
+                "bionics": ["afs_bio_skullgun"],
+                "forced_bionics": ["bio_extra_forced"],
+                "forbidden_bionics": ["bio_bad_2"],
+                "spells": ["spell_added"],
+                "forbidden_spells": ["spell_ban_b"]
+            },
+            "delete": {
+                "bionics": ["bio_old"],
+                "spells": ["spell_drop"]
+            }
+        });
+        inherit(&parent, &mut child).unwrap();
+        assert_eq!(child["bionics"], json!(["bio_faraday", "afs_bio_skullgun"]));
+        assert_eq!(
+            child["forced_bionics"],
+            json!(["bio_power_storage", "bio_extra_forced"])
+        );
+        assert_eq!(child["forbidden_bionics"], json!(["bio_bad", "bio_bad_2"]));
+        assert_eq!(child["spells"], json!(["spell_base", "spell_added"]));
+        assert_eq!(
+            child["forbidden_spells"],
+            json!(["spell_ban_a", "spell_ban_b"])
+        );
     }
 }

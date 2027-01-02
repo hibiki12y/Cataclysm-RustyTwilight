@@ -154,6 +154,10 @@ pub struct Scenario {
     pub forced_bionics: BTreeSet<String>,
     #[serde(default, rename = "bionics", skip_serializing)]
     pub allowed_bionics: BTreeSet<String>,
+    #[serde(default, rename = "spells", skip_serializing)]
+    pub allowed_spells: BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub forbidden_spells: BTreeSet<String>,
     #[serde(default, skip_serializing)]
     pub missions: Vec<String>,
     #[serde(default, skip_serializing)]

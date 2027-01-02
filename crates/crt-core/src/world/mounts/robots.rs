@@ -89,6 +89,13 @@ impl Monster<'_> {
                 paid_until: None,
             };
         }
+        if self.mapgen_friendly {
+            return Allegiance {
+                friendly: true,
+                pet: None,
+                paid_until: None,
+            };
+        }
         if let Some(origin) = self.offspring {
             return Allegiance {
                 friendly: origin.friendly(),

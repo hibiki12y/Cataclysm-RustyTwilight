@@ -281,7 +281,7 @@ impl Bionics {
             ensure!(
                 copy.installed == game.installed
                     && copy.power <= game.power
-                    && copy.shotgun.load == game.shotgun.load,
+                    && copy.shotgun.same_loads(&game.shotgun),
                 "unearned implant or energy in control state"
             );
         }
@@ -390,6 +390,7 @@ impl Bionics {
                         data.bionic_support(b, wave) || b.food_parasite_immune || b.taste_blocker()
                     } else {
                         b.supported()
+                            || (b.fuel_options.contains("wind") && data.generic_generator(b, wave))
                     })
                     && n != 0
                     && (n == 1 || b.flags.contains("MULTIINSTALL")),
@@ -415,7 +416,7 @@ impl Bionics {
             active
                 .iter()
                 .filter_map(|id| data.bionic(id))
-                .filter(|b| rules.weapon(b))
+                .filter(|b| rules.weapon(b) || shotgun::is_gun_implant(data, b, rules, wave))
                 .count()
                 <= 1,
             "multiple extended implant weapons"
@@ -425,6 +426,7 @@ impl Bionics {
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
                     || rules.scenario_switch(b)
+                    || shotgun::is_gun_implant(data, b, rules, wave)
                     || senses::switch_in_wave(&b.id, wave)
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
@@ -438,10 +440,12 @@ impl Bionics {
                     || if rules.surgical {
                         data.surgical_switch(b)
                             || data.implant_rules() && generators::cable(b)
+                            || data.generic_generator(b, wave)
                             || b.taste_blocker()
                             || data.added_bionic(b, wave) == Some(Kind::Switch)
                     } else {
                         b.switchable()
+                            || (b.fuel_options.contains("wind") && data.generic_generator(b, wave))
                     })),
             "invalid active bionic"
         );
@@ -728,17 +732,23 @@ impl<'a> World<'a> {
     /// become transferable inventory objects or leave a copy when retracted.
     pub fn implant_weapon(&self) -> Option<crate::Item> {
         let state = self.bionics.as_ref()?;
-        state.devices.as_ref()?;
         let data = self.map.catalog();
         state
             .active
             .iter()
             .filter_map(|id| data.bionic(id))
-            .find(|b| state.module_rules().weapon(b))
+            .find(|b| {
+                (state.devices.is_some() && state.module_rules().weapon(b))
+                    || shotgun::is_gun_implant(data, b, state.module_rules(), state.wave)
+            })
             .and_then(|b| data.item_kind(b.fake_item.as_deref()?))
     }
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
+            || self.is_gun_implant(b)
+            || (self.bionics_enabled()
+                && self.map.catalog().generic_generator(b, self.wave())
+                && (self.surgery_enabled() || b.fuel_options.contains("wind")))
             || (self.sense_implants() && senses::is_switch(&b.id))
             || (b.id == "bio_ups"
                 && self.bionics_enabled()
@@ -803,11 +813,13 @@ impl<'a> World<'a> {
             self.hp > 0 && self.bionic_switchable(b) && self.has_bionic(id),
             "cannot switch this bionic"
         );
-        let weapon = self
-            .bionics
-            .as_ref()
-            .is_some_and(|s| s.module_rules().weapon(b));
-        if on && id == shotgun::ID {
+        let gun = self.is_gun_implant(b);
+        let weapon = gun
+            || self
+                .bionics
+                .as_ref()
+                .is_some_and(|s| s.module_rules().weapon(b));
+        if on && gun {
             ensure!(
                 self.ranged_enabled() && self.mech_weapon().is_none(),
                 "shotgun arm requires ranged combat and free hands"
@@ -824,7 +836,10 @@ impl<'a> World<'a> {
                 "implant weapon requires an empty hand"
             );
         }
-        if on && fueled(b) && self.implant_fuel().is_some() {
+        if on
+            && generators::fueled_in(self.map.catalog(), b, self.wave())
+            && self.implant_fuel().is_some()
+        {
             ensure!(
                 self.generator_ready(b),
                 "generator needs a compatible fuel source"
@@ -834,6 +849,8 @@ impl<'a> World<'a> {
             !(on && id == defense::SHIELD && self.shield_shorted()),
             "the shield is shorted out"
         );
+        let data = self.map.catalog();
+        let wave = self.wave();
         let state = self.bionics.as_mut().expect("installed");
         if on {
             ensure!(
@@ -848,10 +865,10 @@ impl<'a> World<'a> {
             state.active.insert(id.into());
             let scenario_switch = state.module_rules().scenario_switch(b);
             if let Some(d) = &mut state.devices {
-                d.switch(b, true, scenario_switch);
+                d.switch(data, b, true, scenario_switch, wave);
                 // BN runs the charge time before the first payment.
                 if state.wave.is_some_and(|w| w.reaches(gates::SM_IMPORT_BODY)) {
-                    d.wait_charge_time(b);
+                    d.wait_charge_time(data, b, wave);
                 }
             }
             self.mutual_ear_toggle(id);
@@ -862,7 +879,7 @@ impl<'a> World<'a> {
             let state = self.bionics.as_mut().expect("installed");
             state.active.remove(id);
             if let Some(d) = &mut state.devices {
-                d.switch(b, false, false);
+                d.switch(data, b, false, false, wave);
             }
         }
         if !on && id == defense::SHIELD {
@@ -871,8 +888,8 @@ impl<'a> World<'a> {
         if !on && id == "bio_cqb" {
             self.drop_cqb_style();
         }
-        if !on && id == shotgun::ID {
-            self.retract_shotgun();
+        if !on && gun {
+            self.retract_shotgun(id);
         }
         if weapon {
             self.clear_weapon_attack();
@@ -1012,10 +1029,15 @@ impl<'a> World<'a> {
         }
         if s.devices.is_some() {
             self.advance_devices(result, turns);
-        } else if s.installed.contains_key("bio_drain") && s.surgery.is_some() {
-            s.advance_drain(data, turns);
         } else {
-            s.advance(data, turns);
+            if s.installed.contains_key("bio_drain") && s.surgery.is_some() {
+                s.advance_drain(data, turns);
+            } else {
+                s.advance(data, turns);
+            }
+            if turns > 0 && self.in_wave(gates::BIONIC_WIND_GENERATORS) {
+                self.advance_wind_generators_without_devices(turns);
+            }
         }
         let s = self.bionics.as_mut().expect("enabled");
         #[cfg(feature = "lua")]
@@ -1135,9 +1157,14 @@ impl<'a> World<'a> {
             initial.devices.is_some() == saved.devices.is_some(),
             "changed implant capabilities"
         );
+        let any_gun_active = saved.active.iter().any(|id| {
+            self.map.catalog().bionic(id).is_some_and(|b| {
+                shotgun::is_gun_implant(self.map.catalog(), b, initial.module_rules(), initial.wave)
+            })
+        });
         ensure!(
-            (self.ranged_enabled() || !saved.active.contains(shotgun::ID) && saved.shotgun.empty())
-                && (self.burst_fire_enabled() || saved.shotgun.mode.is_none()),
+            (self.ranged_enabled() || !any_gun_active && saved.shotgun.empty())
+                && (self.burst_fire_enabled() || !saved.shotgun.has_mode()),
             "shotgun arm exceeds enabled ranged rules"
         );
         if let Some(d) = &saved.devices {
@@ -1176,7 +1203,7 @@ impl<'a> World<'a> {
             ensure!(
                 saved.installed == initial.installed
                     && saved.power <= initial.power
-                    && saved.shotgun.load == initial.shotgun.load,
+                    && saved.shotgun.same_loads(&initial.shotgun),
                 "unearned initial implant or energy"
             );
         }

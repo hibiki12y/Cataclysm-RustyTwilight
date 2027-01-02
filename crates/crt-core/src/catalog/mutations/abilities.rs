@@ -22,6 +22,7 @@ pub enum MutationAction {
     Produce(String),
     Bloom,
     Vomit,
+    Thermal,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -50,6 +51,7 @@ impl MutationPower {
                 | MutationAction::Wings(_)
                 | MutationAction::Shell { .. }
                 | MutationAction::Web
+                | MutationAction::Thermal
         )
     }
     pub fn kcal(&self) -> i32 {
@@ -100,6 +102,7 @@ impl MutationPower {
                 Some("WEB_WEAVER") => MutationAction::Web,
                 Some("M_BLOOM") => MutationAction::Bloom,
                 Some("NAUSEA" | "VOMITOUS") => MutationAction::Vomit,
+                Some("MIGO_HEAT_RESIST") => MutationAction::Thermal,
                 Some("WINGS_INSECT") => {
                     let Some(multiplier) = row["enchantments"]
                         .as_array()
@@ -181,5 +184,29 @@ impl Catalog {
             h.record(&self.climate.fields[&key])?;
         }
         Ok(h.finish())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Active thermal mutation `MIGO_HEAT_RESIST` parses as a toggleable
+    /// `MutationAction::Thermal` ability so players can switch it in `0A`.
+    #[test]
+    fn migo_heat_resist_parses_as_toggleable_thermal_power() {
+        let row = json!({
+            "type": "mutation",
+            "id": "MIGO_HEAT_RESIST",
+            "name": "Mi-go acclimatization",
+            "active": true,
+            "bodytemp_modifiers": [-6500, -2500]
+        });
+        let power = MutationPower::read(&row, &BTreeMap::new())
+            .unwrap()
+            .expect("active mutation power");
+        assert_eq!(power.action, MutationAction::Thermal);
+        assert!(power.toggle());
     }
 }

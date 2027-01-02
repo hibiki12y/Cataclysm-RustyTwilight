@@ -56,12 +56,26 @@ pub(super) struct Magic {
     pub(in crate::world) creations: BTreeMap<u64, SpellStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terrain: BTreeMap<String, Vec<terrain::Alteration>>,
+    /// Bonus moves credited to the caster by positive `Rite::Moves` (`#642`).
+    /// Spent before advancing `elapsed_moves` so world time remains monotonic.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    bonus_moves: u32,
+    /// Bonus moves earned by the spell currently being resolved; applied once
+    /// its own cast time has elapsed so a spell does not consume its own grant.
+    #[serde(skip)]
+    pending_bonus_moves: u32,
+    #[serde(skip)]
+    defer_bonus_moves: bool,
     /// The gate that the current translocation goes to.
     #[serde(skip)]
     gate: Option<crate::TranslocatorLocation>,
     /// A silent bash makes no noise.
     #[serde(skip)]
     quiet: bool,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 /// The six practice options for a spell the survivor already knows.
@@ -231,6 +245,9 @@ impl<'a> World<'a> {
             allies: BTreeMap::new(),
             creations: BTreeMap::new(),
             terrain: BTreeMap::new(),
+            bonus_moves: 0,
+            pending_bonus_moves: 0,
+            defer_bonus_moves: false,
             gate: None,
             quiet: false,
             rolls: Random(self.combat.0 ^ 0x6d61_6769_635f_726e),
@@ -918,8 +935,17 @@ impl<'a> World<'a> {
             }
         }
         let mut staged = chain::Staged::default();
+        if let Some(m) = next.magic.as_mut() {
+            m.defer_bonus_moves = true;
+            m.pending_bonus_moves = 0;
+        }
         next.resolve_effect(spell, cast, power, &mut result, &mut staged)?;
         next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+        if let Some(m) = next.magic.as_mut() {
+            m.defer_bonus_moves = false;
+            let earned = std::mem::take(&mut m.pending_bonus_moves);
+            m.bonus_moves = m.bonus_moves.saturating_add(earned);
+        }
         if next.in_wave(crate::world::gates::SM_SPELL_BODY) {
             next.cap_monster_credits();
         }
@@ -1260,6 +1286,10 @@ impl<'a> World<'a> {
             self.elapsed_moves != 0 || (s.mana == self.mana() && s.remainder == initial.remainder),
             "invalid mana reserve"
         );
+        ensure!(
+            s.bonus_moves == 0 || self.in_wave(super::gates::MAGIC_CASTER_BONUS_MOVES),
+            "invalid caster bonus moves"
+        );
         self.magic = Some(s.clone());
         self.check_mutation_spells()?;
         self.validate_spell_effects(self.spell_effects(), true)?;
@@ -1279,6 +1309,33 @@ impl<'a> World<'a> {
             "invalid mana reserve"
         );
         Ok(())
+    }
+
+    /// Remaining bonus moves credited to the caster by positive `mod_moves`
+    /// spells (`#642`).
+    pub fn magic_bonus_moves(&self) -> u32 {
+        self.magic.as_ref().map_or(0, |m| m.bonus_moves)
+    }
+
+    pub(in crate::world) fn credit_magic_bonus_moves(&mut self, moves: u32) {
+        if let Some(m) = self.magic.as_mut() {
+            if m.defer_bonus_moves {
+                m.pending_bonus_moves = m.pending_bonus_moves.saturating_add(moves);
+            } else {
+                m.bonus_moves = m.bonus_moves.saturating_add(moves);
+            }
+        }
+    }
+
+    /// Spend caster bonus moves before advancing `elapsed_moves` so world time
+    /// remains monotonic while positive `mod_moves` spells grant free turns.
+    pub(in crate::world) fn spend_magic_bonus_moves(&mut self, elapsed: u32) -> u32 {
+        let Some(m) = self.magic.as_mut() else {
+            return elapsed;
+        };
+        let used = m.bonus_moves.min(elapsed);
+        m.bonus_moves -= used;
+        elapsed - used
     }
 }
 
@@ -1522,6 +1579,69 @@ mod tests {
             .into_iter()
             .all(|u| u.action.action != "cast_spell"));
         assert!(old.cast_spell_from_item(owand, 0, old.player()).is_err());
+        Ok(())
+    }
+
+    /// Positive `Rite::Moves` (`mod_moves`) on `Occupant::Caster` banks bonus moves
+    /// in current wave without rewinding `elapsed_moves`, spends them across subsequent
+    /// actions, survives snapshot save/restore, and stays inactive on pre-wave saves (#642).
+    #[test]
+    fn positive_mod_moves_on_caster_credits_and_spends_bonus_moves() -> Result<()> {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"SPELL","id":"free_turn_spell","name":"Free Turn",
+             "description":"Gain bonus moves.","valid_targets":["self"],
+             "flags":["NO_HANDS","NO_LEGS","NO_FAIL"],
+             "effect":"mod_moves","min_damage":250,"max_damage":250,
+             "base_casting_time":100,"base_energy_cost":10,"energy_source":"MANA"}
+        ]);
+        let mut data = Catalog::from_json(&records.to_string())?;
+        let mn =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods/MagicalNights");
+        data.enable_spell_effects(&mn)?;
+
+        let build = |wave: Wave| -> Result<World<'_>> {
+            let map: MapSpec =
+                serde_json::from_value(json!({"rows":["....."],"fill_ter":"floor"}))?;
+            let mut w = World::new(map.build(&data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            w.set_survivor(Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            w.enable_magic(10, &[("free_turn_spell", 0)])?;
+            Ok(w)
+        };
+
+        let mut w = build(Wave::CURRENT)?;
+        let report = w.cast_spell("free_turn_spell", w.player())?;
+        assert!(report.success);
+        assert_eq!(w.elapsed_moves(), 100);
+        assert_eq!(w.magic_bonus_moves(), 250);
+
+        // Two 100-move waits consume 200 bonus moves without advancing elapsed_moves.
+        w.advance_time(100)?;
+        assert_eq!(w.elapsed_moves(), 100);
+        assert_eq!(w.magic_bonus_moves(), 150);
+
+        // Snapshot round-trip preserves remaining bonus moves.
+        let snap = w.snapshot()?;
+        let mut restored = build(Wave::CURRENT)?;
+        restored.restore_snapshot(&snap, |_| unreachable!())?;
+        assert_eq!(restored.magic_bonus_moves(), 150);
+
+        // Spending 200 moves consumes the remaining 150 bonus moves and advances by 50.
+        restored.advance_time(200)?;
+        assert_eq!(restored.magic_bonus_moves(), 0);
+        assert_eq!(restored.elapsed_moves(), 150);
+
+        // Pre-gate wave keeps legacy no-op behavior.
+        let mut old = build(Wave::of_release("0.284.0").unwrap())?;
+        let old_report = old.cast_spell("free_turn_spell", old.player())?;
+        assert!(old_report.success);
+        assert_eq!(old.elapsed_moves(), 100);
+        assert_eq!(old.magic_bonus_moves(), 0);
+        old.advance_time(100)?;
+        assert_eq!(old.elapsed_moves(), 200);
         Ok(())
     }
 }

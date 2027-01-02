@@ -308,43 +308,181 @@ fn whole(row: &Value, key: &str, limit: u8) -> Result<u8> {
 pub(super) struct MartialArts {
     styles: BTreeMap<String, MartialStyle>,
     techniques: BTreeMap<String, Technique>,
+    /// Raw JSON records retained until [`Self::finish`] resolves `copy-from`,
+    /// `extend`, and `delete` (`#767`). Skipped from serialization so `art_hash`
+    /// stays unchanged for untouched base styles.
+    #[serde(skip)]
+    raw_styles: BTreeMap<String, Value>,
+    #[serde(skip)]
+    raw_techniques: BTreeMap<String, Value>,
 }
+
+const MARTIAL_STRING_LISTS: &[&str] = &[
+    "weapons",
+    "weapon_category",
+    "techniques",
+    "flags",
+    "req_flags",
+    "req_buffs",
+    "mutations_required",
+    "weapon_categories_allowed",
+];
+
+const MARTIAL_BUFF_LISTS: &[&str] = &[
+    "static_buffs",
+    "onmove_buffs",
+    "onpause_buffs",
+    "onhit_buffs",
+    "onattack_buffs",
+    "ondodge_buffs",
+    "onblock_buffs",
+    "ongethit_buffs",
+    "onmiss_buffs",
+    "oncrit_buffs",
+    "onkill_buffs",
+];
+
+fn ordered_strings(value: &Value) -> Result<Vec<String>> {
+    if let Some(name) = value.as_str() {
+        return Ok(vec![name.into()]);
+    }
+    Ok(serde_json::from_value(value.clone())?)
+}
+
+fn merge_martial(parent: &Value, child: &mut Value) -> Result<()> {
+    let mut clean = parent.clone();
+    let object = clean
+        .as_object_mut()
+        .context("invalid martial art template")?;
+    object.remove("extend");
+    object.remove("delete");
+    super::optional::fill_missing(&clean, child)?;
+    for field in MARTIAL_STRING_LISTS {
+        let add = child["extend"].get(*field);
+        let remove = child["delete"].get(*field);
+        if add.is_none() && remove.is_none() {
+            continue;
+        }
+        let mut values: Vec<String> = child
+            .get(*field)
+            .map(ordered_strings)
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(extra) = add {
+            for name in ordered_strings(extra)? {
+                if !values.contains(&name) {
+                    values.push(name);
+                }
+            }
+        }
+        if let Some(deleted) = remove {
+            let exclude = super::string_set(deleted)?;
+            values.retain(|v| !exclude.contains(v));
+        }
+        child[*field] = serde_json::to_value(values)?;
+    }
+    for field in MARTIAL_BUFF_LISTS {
+        let add = child["extend"].get(*field);
+        let remove = child["delete"].get(*field);
+        if add.is_none() && remove.is_none() {
+            continue;
+        }
+        let mut entries = child[*field].as_array().cloned().unwrap_or_default();
+        if let Some(extra) = add {
+            for item in extra
+                .as_array()
+                .map_or(std::slice::from_ref(extra), Vec::as_slice)
+            {
+                if let Some(id) = item["id"].as_str() {
+                    if let Some(slot) = entries.iter_mut().find(|e| e["id"].as_str() == Some(id)) {
+                        *slot = item.clone();
+                        continue;
+                    }
+                }
+                entries.push(item.clone());
+            }
+        }
+        if let Some(deleted) = remove {
+            let exclude: BTreeSet<String> = deleted
+                .as_array()
+                .map_or(std::slice::from_ref(deleted), Vec::as_slice)
+                .iter()
+                .filter_map(|v| v.as_str().or_else(|| v["id"].as_str()))
+                .map(str::to_owned)
+                .collect();
+            entries.retain(|entry| !entry["id"].as_str().is_some_and(|id| exclude.contains(id)));
+        }
+        child[*field] = Value::Array(entries);
+    }
+    Ok(())
+}
+
+fn parse_style(row: &Value) -> Result<MartialStyle> {
+    let mut style: MartialStyle = serde_json::from_value(row.clone())?;
+    style.name = row["name"]
+        .as_str()
+        .or_else(|| row["name"]["str"].as_str())
+        .or_else(|| row["name"]["str_sp"].as_str())
+        .unwrap_or(&style.id)
+        .to_owned();
+    style.name_context = row["name"]["ctxt"].as_str().map(str::to_owned);
+    let description = &row["description"];
+    style.description = description
+        .as_str()
+        .or_else(|| description["str"].as_str())
+        .or_else(|| description["str_sp"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    style.description_context = description["ctxt"].as_str().map(str::to_owned);
+    style.read_buffs(row)?;
+    ensure!(!style.id.is_empty(), "missing martial art id");
+    if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {
+        if requirement[0] == "melee" {
+            style.autolearn_melee = requirement[1]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| requirement[1].as_u64().and_then(|n| u8::try_from(n).ok()));
+        }
+    }
+    Ok(style)
+}
+
 impl MartialArts {
     pub(super) fn add(&mut self, kind: &str, text: &str) -> Result<()> {
         let row: Value = serde_json::from_str(text)?;
+        let id = super::optional::id(&row)?.to_owned();
         if kind == "technique" {
-            let t = Technique::read(&row)?;
-            self.techniques.insert(t.id.clone(), t);
+            super::optional::insert_revision(&mut self.raw_techniques, id, row)?;
         } else {
-            let mut style: MartialStyle = serde_json::from_value(row.clone())?;
-            style.name = row["name"]
-                .as_str()
-                .or_else(|| row["name"]["str"].as_str())
-                .or_else(|| row["name"]["str_sp"].as_str())
-                .unwrap_or(&style.id)
-                .to_owned();
-            style.name_context = row["name"]["ctxt"].as_str().map(str::to_owned);
-            let description = &row["description"];
-            style.description = description
-                .as_str()
-                .or_else(|| description["str"].as_str())
-                .or_else(|| description["str_sp"].as_str())
-                .unwrap_or_default()
-                .to_owned();
-            style.description_context = description["ctxt"].as_str().map(str::to_owned);
-            style.read_buffs(&row)?;
-            ensure!(!style.id.is_empty(), "missing martial art id");
-            if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {
-                if requirement[0] == "melee" {
-                    style.autolearn_melee = requirement[1]
-                        .as_str()
-                        .and_then(|s| s.parse().ok())
-                        .or_else(|| requirement[1].as_u64().and_then(|n| u8::try_from(n).ok()));
-                }
-            }
-            self.styles.insert(style.id.clone(), style);
+            super::optional::insert_revision(&mut self.raw_styles, id, row)?;
         }
         Ok(())
+    }
+
+    pub(super) fn finish(
+        mut self,
+        effect_kinds: &mut BTreeMap<String, super::EffectKind>,
+    ) -> Result<Self> {
+        let raw_techniques =
+            super::optional::inherit(std::mem::take(&mut self.raw_techniques), merge_martial)?;
+        for row in raw_techniques.values() {
+            if row.get("abstract").is_some() {
+                continue;
+            }
+            let t = Technique::read(row)?;
+            self.techniques.insert(t.id.clone(), t);
+        }
+        let raw_styles =
+            super::optional::inherit(std::mem::take(&mut self.raw_styles), merge_martial)?;
+        for row in raw_styles.values() {
+            if row.get("abstract").is_some() {
+                continue;
+            }
+            super::EffectKind::load_buffs(effect_kinds, row);
+            let style = parse_style(row)?;
+            self.styles.insert(style.id.clone(), style);
+        }
+        Ok(self)
     }
 }
 impl Catalog {
@@ -394,5 +532,84 @@ impl Catalog {
             h.record(&(&d.id, &d.weapon_categories, &d.martial_art, d.study_minutes))?;
         }
         Ok(h.finish())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Mod self-override `martial_art` patches (`copy-from` + `extend` / `delete`)
+    /// preserve inherited weapons, techniques, buffs, and description across stacked mods (#767).
+    #[test]
+    fn martial_art_copy_from_extend_and_delete_preserves_base_style() {
+        let records = json!([
+            {
+                "type": "terrain",
+                "id": "t_floor",
+                "name": "floor",
+                "symbol": ".",
+                "move_cost": 2
+            },
+            {
+                "type": "technique",
+                "id": "tec_base_lunge",
+                "name": "Lunge",
+                "melee_allowed": true,
+                "mult_bonuses": [{"stat": "damage", "type": "cut", "scale": 1.25}]
+            },
+            {
+                "type": "technique",
+                "id": "tec_mod_lunge",
+                "copy-from": "tec_base_lunge",
+                "name": "Enhanced Lunge",
+                "knockback_dist": 2
+            },
+            {
+                "type": "martial_art",
+                "id": "style_swordsmanship",
+                "name": "Medieval Swordsmanship",
+                "description": "European sword art.",
+                "weapons": ["broadsword", "arming_sword"],
+                "weapon_category": ["LONG_SWORDS"],
+                "techniques": ["tec_base_lunge"],
+                "static_buffs": [{
+                    "id": "buff_sword_static",
+                    "name": "Sword Stance",
+                    "description": "Ready.",
+                    "bonus_blocks": 1
+                }]
+            },
+            {
+                "type": "martial_art",
+                "id": "style_swordsmanship",
+                "copy-from": "style_swordsmanship",
+                "name": {"str": "Medieval Swordsmanship"},
+                "extend": {"weapons": ["afs_energy_saber_on"]}
+            },
+            {
+                "type": "martial_art",
+                "id": "style_swordsmanship",
+                "copy-from": "style_swordsmanship",
+                "extend": {"weapons": ["gram"], "techniques": ["tec_mod_lunge"]},
+                "delete": {"weapons": ["arming_sword"]}
+            }
+        ]);
+        let data = Catalog::from_json(&records.to_string()).unwrap();
+        let style = data.martial_style("style_swordsmanship").unwrap();
+        assert_eq!(style.description, "European sword art.");
+        assert!(style.weapons.contains("broadsword"));
+        assert!(style.weapons.contains("afs_energy_saber_on"));
+        assert!(style.weapons.contains("gram"));
+        assert!(!style.weapons.contains("arming_sword"));
+        assert!(style.weapon_category.contains("LONG_SWORDS"));
+        assert_eq!(style.techniques, vec!["tec_base_lunge", "tec_mod_lunge"]);
+        assert_eq!(style.buffs.len(), 1);
+        assert_eq!(style.buffs[0].id, "buff_sword_static");
+        let tech = data.technique("tec_mod_lunge").unwrap();
+        assert!(tech.melee_allowed);
+        assert_eq!(tech.knockback, 2);
+        assert_eq!(tech.damage_percent(DamageType::Cut), 125);
     }
 }

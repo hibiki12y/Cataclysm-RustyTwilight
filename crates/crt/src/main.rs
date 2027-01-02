@@ -1523,6 +1523,14 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         if let Some(options) = character.as_mut() {
             options.map_start = true;
         }
+        if !powers.surgery_kit
+            && rules
+                .unwrap_or_default()
+                .wave()
+                .is_some_and(crt_core::Wave::applies_cli_scenario_implants)
+        {
+            powers.implants = true;
+        }
     }
     ensure!(
         query.is_none() || (!survival && !manual && stats.stamina.is_none()),

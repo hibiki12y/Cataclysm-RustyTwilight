@@ -731,6 +731,13 @@ impl World<'_> {
             .filter(|&p| self.npc_square_free(p))
             .min_by_key(|&p| (distance(p, at), p.y, p.x))
     }
+    /// Whether `template` is a known NPC template id in the loaded community catalog.
+    pub(in crate::world) fn has_npc_template(&self, template: &str) -> bool {
+        self.community
+            .as_ref()
+            .is_some_and(|c| c.data.templates().contains_key(template))
+    }
+
     /// A manual placement is exact. Seeded template rolls use a separate
     /// stream and never perturb the player's combat or loot sequence.
     pub fn spawn_npc(&mut self, template: &str, at: Point) -> Result<u32> {

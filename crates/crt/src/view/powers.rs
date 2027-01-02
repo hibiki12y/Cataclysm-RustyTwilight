@@ -779,6 +779,11 @@ impl View {
                             "Empty stomach and reduce food poisoning.",
                         )
                         .into(),
+                        MutationAction::Thermal => tr(
+                            "체온을 조절해 열기를 식힙니다.",
+                            "Regulate body temperature against heat.",
+                        )
+                        .into(),
                     };
                     details.push(effect);
                     let c = &power.cost;
@@ -1110,11 +1115,12 @@ impl View {
                         }
                     }
                 }
-                if w.installed_bionics()
+                if let Some((b, _)) = w
+                    .installed_bionics()
                     .nth(menu.index)
-                    .is_some_and(|(b, _)| b.id == "bio_shotgun")
+                    .filter(|(b, _)| w.is_gun_implant(b))
                 {
-                    if w.bionic_active("bio_shotgun") {
+                    if w.bionic_active(&b.id) {
                         tr(
                             ". 접기   : 장전   - 탄 빼기   * 조준",
                             ". retract   : reload   - unload   * aim",

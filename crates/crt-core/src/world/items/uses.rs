@@ -204,6 +204,11 @@ const RULES: &[Rule] = &[
         label: "Put up",
     },
     Rule {
+        action: "place_npc",
+        wave: gates::ITEMS_PLACE_NPC,
+        label: "Activate",
+    },
+    Rule {
         action: "HOTPLATE",
         wave: gates::ITEMS_FOOD_HEATING,
         label: "Toggle food heating",
@@ -522,6 +527,7 @@ const LATE: &[&str] = &[
     "UNPACK_ITEM",
     "explosion",
     "place_trap",
+    "place_npc",
     "change_scent",
     SAMPLER,
     ARROW,
@@ -756,7 +762,8 @@ impl<'a> World<'a> {
             UseRule::Heal(_)
             | UseRule::Cauterize(_)
             | UseRule::DeployFurn { .. }
-            | UseRule::DeployTent(_) => None,
+            | UseRule::DeployTent(_)
+            | UseRule::PlaceNpc(_) => None,
             UseRule::RevealMap(rule) => {
                 let kind = self.instance(id)?.kind;
                 Some(self.read_map(id, rule).map(|world| Used {
@@ -793,6 +800,85 @@ impl<'a> World<'a> {
             | UseRule::ConfigurePaint { .. } => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
+    }
+
+    pub(in crate::world) fn place_npc_spec(&self, id: u64) -> Option<&crate::catalog::PlaceNpc> {
+        let it = self.instance(id).filter(|it| it.position.is_none())?;
+        self.uses_of(it.kind)?
+            .values()
+            .find_map(|action| match &action.rule {
+                UseRule::PlaceNpc(spec) => Some(spec.as_ref()),
+                _ => None,
+            })
+    }
+
+    /// Whether a `place_npc` item asks the player to choose an adjacent square.
+    pub fn place_npc_needs_square(&self, id: u64) -> bool {
+        self.place_npc_spec(id).is_some_and(|s| !s.place_randomly)
+    }
+
+    /// Reason a `place_npc` item cannot currently be used, if any.
+    pub fn place_npc_denial(&self, id: u64) -> Option<UseDenial> {
+        if !self.in_wave(gates::ITEMS_PLACE_NPC) {
+            return Some(UseDenial::Incompatible);
+        }
+        let spec = self.place_npc_spec(id)?;
+        if !self.has_npc_template(&spec.npc_class_id) {
+            return Some(UseDenial::Incompatible);
+        }
+        if self.is_riding() {
+            return Some(UseDenial::Mounted);
+        }
+        None
+    }
+
+    /// Consume a `place_npc` item (such as Aftershock's `inactive_frankenstein`),
+    /// spawn the named NPC template on an adjacent free square, advance `moves`,
+    /// and return its optional summon message.
+    pub fn place_npc_item(&mut self, id: u64, target: Option<Point>) -> Result<Option<String>> {
+        ensure!(
+            self.in_wave(gates::ITEMS_PLACE_NPC),
+            "place_npc is not enabled"
+        );
+        ensure!(self.hp > 0 && !self.is_riding(), "cannot place NPC now");
+        let spec = self
+            .place_npc_spec(id)
+            .context("item cannot place an NPC")?
+            .clone();
+        ensure!(
+            self.has_npc_template(&spec.npc_class_id),
+            "unknown NPC template {}",
+            spec.npc_class_id
+        );
+        let at = match target {
+            Some(at) if !spec.place_randomly => {
+                ensure!(
+                    at != self.player
+                        && at
+                            .x
+                            .abs_diff(self.player.x)
+                            .max(at.y.abs_diff(self.player.y))
+                            <= 1,
+                    "place NPC on an adjacent square"
+                );
+                ensure!(self.npc_square_free(at), "blocked NPC position");
+                at
+            }
+            _ => crate::Direction::ALL
+                .into_iter()
+                .filter_map(|d| self.player.neighbor(d))
+                .find(|&p| self.npc_square_free(p))
+                .context("no free adjacent square for NPC")?,
+        };
+        let mut next = self.clone();
+        next.spawn_npc(&spec.npc_class_id, at)?;
+        next.dismiss_item(id);
+        let cost = next.elapsed_cost(spec.moves);
+        if cost > 0 {
+            next.advance_time(cost)?;
+        }
+        *self = next;
+        Ok(spec.summon_msg)
     }
 
     /// The light of an item before and after a use that does nothing but
@@ -881,6 +967,8 @@ impl<'a> World<'a> {
                     } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
                         // It needs a square, so only the rider is asked here.
                         self.is_riding().then_some(UseDenial::Mounted)
+                    } else if action.action == "place_npc" {
+                        self.place_npc_denial(item)
                     } else if action.action == "place_trap" {
                         self.trap_listing(item)?
                     } else if action.action == "ARTIFACT" {
@@ -1412,5 +1500,44 @@ mod tests {
             assert!(Wave::CURRENT.reaches(rule.wave), "{}", rule.action);
             assert!(!rule.label.is_empty());
         }
+    }
+
+    /// `place_npc` item use action (e.g. Aftershock's `inactive_frankenstein`)
+    /// spawns the named NPC template on an adjacent free square, consumes the
+    /// item, advances the configured moves, and returns its summon message.
+    #[test]
+    fn place_npc_item_spawns_npc_consumes_item_and_advances_time() -> Result<()> {
+        let records = serde_json::json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"faction","id":"no_faction","name":"Alone","likes_u":0,"respects_u":0,"known_by_u":true,"size":1,"power":100,"food_supply":0,"wealth":0,"relations":{}},
+            {"type":"npc_class","id":"frankenstein","name":"Abomination","job_description":"Revived.","common":false},
+            {"type":"npc","id":"frankenstein","name_suffix":"Cyborg Abomination","class":"frankenstein","attitude":1,"mission":0,"chat":"TALK_DONE","faction":"no_faction"},
+            {"type":"TOOL","id":"inactive_frankenstein","name":"inactive frankenstein","weight":"68 kg","volume":"62 L",
+             "use_action":{"type":"place_npc","npc_class_id":"frankenstein","summon_msg":"It's alive!","place_randomly":false,"moves":50}}
+        ]);
+        let data = crate::Catalog::from_json(&records.to_string())?;
+        let spec: crate::MapSpec = serde_json::from_value(
+            serde_json::json!({"rows":["...","...","..."],"fill_ter":"t_floor"}),
+        )?;
+        let mut w = World::new(spec.build(&data)?, crate::Point { x: 1, y: 1 })?;
+        w.enable_wave(Wave::CURRENT)?;
+        w.set_survivor(crate::Survivor::new(&data))?;
+        let community = crate::community::CommunityCatalog::from_json(&records.to_string())?;
+        w.enable_community(&community)?;
+        let item = w.give_starting_item(data.item_kind("inactive_frankenstein").unwrap())?;
+        assert!(w.place_npc_needs_square(item));
+        assert!(w
+            .item_uses()
+            .iter()
+            .any(|u| u.item == item && u.action.action == "place_npc" && u.denial.is_none()));
+        let target = crate::Point { x: 2, y: 1 };
+        let msg = w.place_npc_item(item, Some(target))?;
+        assert_eq!(msg.as_deref(), Some("It's alive!"));
+        assert!(w.instance(item).is_none());
+        assert_eq!(w.elapsed_moves(), 50);
+        assert!(w
+            .npcs()
+            .any(|n| n.template == "frankenstein" && n.position == target));
+        Ok(())
     }
 }

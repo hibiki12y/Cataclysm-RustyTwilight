@@ -447,6 +447,9 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
     if action.action == "deploy_tent" {
         return put_up(game, item, deed);
     }
+    if action.action == "place_npc" {
+        return place_npc(game, item, deed);
+    }
     if action.action == "FISH_ROD" {
         return fish(game, item, deed);
     }
@@ -581,6 +584,33 @@ fn hologram(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<S
         "홀로그램이 걸어 나갑니다.",
         "A hologram of you walks away.",
     ));
+    Ok(Step::Changed)
+}
+
+/// Summon an NPC template from a `place_npc` item (e.g. `inactive_frankenstein`).
+fn place_npc(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let target = match *deed {
+        Deed::Square(at) => Some(at),
+        Deed::Act('.') => {
+            if world.place_npc_needs_square(item) {
+                return Ok(Step::Square {
+                    from: world.player(),
+                });
+            }
+            None
+        }
+        _ => bail!("no such action"),
+    };
+    let msg = world.place_npc_item(item, target).map_err(|refused| {
+        Said(Message::new(
+            Tone::Warn,
+            "그곳에는 배치할 수 없습니다.",
+            &refused.to_string(),
+        ))
+    })?;
+    let en = msg.as_deref().unwrap_or("A figure steps into view.");
+    game.tell(Message::new(Tone::Good, en, en));
     Ok(Step::Changed)
 }
 
