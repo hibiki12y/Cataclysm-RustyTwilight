@@ -1700,15 +1700,18 @@ body {
   overflow-wrap: anywhere;
 }
 
-@media (max-height: 350px) {
-  .scenario-chart .overmap-legend { gap: 2px; padding-block: 0; }
+@media (max-height: 460px) {
+  .viewport-modal:has(> .scenario-chart) { padding: 3px 6px 4px; }
+  .viewport-modal:has(> .scenario-chart) > .modal-header { padding-bottom: 2px; }
+  .overmap-split.scenario-chart { padding-top: 2px; gap: 6px; }
+  .scenario-chart .overmap-legend { gap: 2px; padding: 0 4px 0 6px; }
   .scenario-chart .om-note-current { max-height: 3em; }
   .scenario-chart .om-terrain-key { gap: 1px; font-size: var(--t, 11px); }
 }
 
-@media (min-width: 501px) and (max-height: 350px) {
+@media (min-width: 501px) and (max-height: 460px) {
   .overmap-split.scenario-chart {
-    grid-template-columns: minmax(0, 1fr) clamp(230px, 42vw, 274px);
+    grid-template-columns: minmax(0, 1fr) clamp(256px, 47vw, 296px);
   }
 }
 
@@ -1727,28 +1730,64 @@ body {
   }
 }
 
-/* Keep the survivor's position beside the touch controls on both phone
-   orientations. The terrain key below them can scroll independently. */
-@media (max-width: 500px), (max-height: 350px) {
+/* Keep the survivor's position above the side-by-side touch controls and note
+   tools on both phone orientations, with a single-row scrollable footer so
+   zoom and action buttons stay clickable above the footer without clipping. */
+@media (max-width: 500px), (max-height: 460px) {
+  .viewport-modal:has(> .scenario-chart) .modal-footer {
+    margin-top: 2px;
+    padding-top: 2px;
+  }
+  .viewport-modal:has(> .scenario-chart) .modal-footer button { min-height: 26px; }
+  .viewport-modal:has(> .scenario-chart) .scenario-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    scrollbar-width: thin;
+  }
+  .viewport-modal:has(> .scenario-chart) .scenario-controls .legend-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
   .scenario-chart .overmap-legend {
     display: grid;
     grid-template-columns: minmax(98px, 2fr) minmax(0, 3fr);
     align-content: start;
-    column-gap: 8px;
+    gap: 2px 6px;
+  }
+  .scenario-chart .overmap-legend:has(.om-controls) .om-location {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    line-height: 1.2;
+    font-size: var(--t, 11px);
+  }
+  .scenario-chart .overmap-legend:has(.om-controls) .om-location .detail-pane-title {
+    border-bottom: 0;
+    padding-bottom: 0;
   }
   .scenario-chart .om-controls {
     align-self: start;
-    grid-area: 1 / 1 / span 2;
+    grid-column: 1;
   }
-  .scenario-chart .om-control { min-height: 32px; }
-  .scenario-chart .overmap-legend:has(.om-controls) .om-location, .scenario-chart .om-note-tools {
+  .scenario-chart .om-control { min-height: 26px; font-size: var(--t, 13px); }
+  .scenario-chart .om-note-tools {
     grid-column: 2;
     align-self: start;
+    gap: 2px;
   }
   .scenario-chart .overmap-legend:not(:has(.om-controls)) .om-location { grid-column: 1 / -1; }
   .scenario-chart .overmap-legend:has(.om-search-results) .om-location { grid-column: 1; }
   .scenario-chart .om-note-tools:has(.om-search-results) { grid-area: 1 / 2; }
-  .scenario-chart .om-note-tools .control-btn { min-height: 30px; }
+  .scenario-chart .om-note-tools .control-btn {
+    min-height: 26px;
+    padding: 1px 2px;
+    font-size: var(--t, 11px);
+    line-height: 1.15;
+  }
   /* Reserve the check mark so tapping a narrow button cannot wrap its
      text onto another line and move the next row under the finger. */
   .scenario-chart .om-mark[aria-pressed="false"]::before { content: "✓ "; visibility: hidden; }
@@ -1759,6 +1798,11 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     font-size: var(--t, 12px);
   }
+}
+
+@media (max-height: 340px) {
+  .scenario-chart .om-control { min-height: 23px; font-size: var(--t, 12px); }
+  .scenario-chart .om-note-tools .control-btn { min-height: 23px; }
 }
 
 .screen-line,
