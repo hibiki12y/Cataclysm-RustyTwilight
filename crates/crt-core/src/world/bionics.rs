@@ -204,12 +204,24 @@ impl Bionics {
     pub(super) fn remove_installed_for_test(&mut self, id: &str) {
         self.installed.remove(id);
     }
-    fn module_rules(&self) -> ModuleRules {
+    fn starting_module_rules(&self) -> ModuleRules {
         ModuleRules {
             surgical: self.surgery.is_some(),
             scenario_start: self.surgery.as_ref().is_some_and(|ops| ops.scenario_start),
             unlimited_slots: self.surgery.as_ref().is_some_and(|ops| ops.unlimited_slots),
         }
+    }
+
+    fn module_rules(&self) -> ModuleRules {
+        let mut rules = self.starting_module_rules();
+        if self.devices.is_some()
+            && self
+                .wave
+                .is_some_and(|w| w.reaches(gates::BIONIC_SCENARIO_SURGERY))
+        {
+            rules.scenario_start = true;
+        }
+        rules
     }
 
     pub(super) fn filtered(&self) -> bool {
@@ -257,7 +269,7 @@ impl Bionics {
             self.rules == game.rules
                 && self.support == game.support
                 && self.devices.is_some() == game.devices.is_some()
-                && self.module_rules() == game.module_rules(),
+                && self.starting_module_rules() == game.starting_module_rules(),
             "changed implant rules in control state"
         );
         let mut copy = self.clone();
@@ -301,6 +313,10 @@ impl Bionics {
     }
 
     fn validate(&mut self, data: &Catalog) -> Result<()> {
+        self.validate_with(data, self.module_rules())
+    }
+
+    fn validate_with(&mut self, data: &Catalog, rules: ModuleRules) -> Result<()> {
         ensure!(
             self.hidden.iter().all(|id| self.installed.contains_key(id)),
             "hidden sprite of missing implant"
@@ -314,7 +330,7 @@ impl Bionics {
             &self.installed,
             &self.active,
             self.power,
-            self.module_rules(),
+            rules,
             self.wave,
             |b| self.test_module(b) || self.social.contains(&b.id),
         )?;
@@ -343,6 +359,50 @@ impl Bionics {
         Ok(Self::check_modules(data, installed, active, power, rules, wave, |_| false)?.0)
     }
 
+    /// Whether `b` is a supported bionic under `rules` and `wave`, independent
+    /// of game-specific toggles (parasites, fungal infections, radiation) and
+    /// starting-only exemptions (`test_module`, `social`).
+    fn module_supported(
+        data: &Catalog,
+        b: &Bionic,
+        rules: ModuleRules,
+        wave: Option<Wave>,
+    ) -> bool {
+        if b.id == shotgun::ID
+            && !(rules.scenario_switch(b) && shotgun::definition(data, b).is_some())
+        {
+            return false;
+        }
+        rules.scenario_module(b)
+            || senses::supported_in_wave(&b.id, wave)
+            || (b.id == "bio_eye_optic" && wave.is_some_and(|w| w.reaches(gates::SM_SENSES)))
+            || (b.id == "bio_lockpick" && wave.is_some_and(|w| w.reaches(gates::W_LOCKS)))
+            || (b.id == "bio_sunglasses"
+                && !b.flash.is_empty()
+                && wave.is_some_and(|w| w.reaches(gates::COMBAT_FLASH_AND_GAS)))
+            || (b.id == "bio_ups"
+                && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
+            || weapons::supported_in_wave(&b.id, wave)
+            || minirose::in_rules(&b.id, wave)
+            || defense::supported_in_wave(&b.id, wave)
+            || interface_in_wave(&b.id, wave)
+            || ((b.drone_cam || b.drone_cam_active)
+                && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
+            || (b.id == "bio_fingerhack"
+                && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
+            || (!data.bionic_passives(&b.id).is_empty()
+                && wave.is_some_and(|w| w.reaches(gates::BIONIC_ENCHANTMENTS)))
+            || if rules.surgical {
+                // The parasite and fungal rules add capabilities
+                // without changing the old surgical catalog hash.
+                data.bionic_support(b, wave)
+                    || b.passive_dialogue()
+                        && wave.is_some_and(|w| w.reaches(gates::BIONIC_SCENARIO_SURGERY))
+            } else {
+                b.supported()
+            }
+    }
+
     fn check_modules(
         data: &Catalog,
         installed: &BTreeMap<String, u16>,
@@ -364,33 +424,8 @@ impl Bionics {
             }
             ensure!(
                 (test_module(b)
-                    || rules.scenario_module(b)
-                    || senses::supported_in_wave(&b.id, wave)
-                    || (id == "bio_eye_optic"
-                        && wave.is_some_and(|w| w.reaches(gates::SM_SENSES)))
-                    || (id == "bio_lockpick" && wave.is_some_and(|w| w.reaches(gates::W_LOCKS)))
-                    || (id == "bio_sunglasses"
-                        && !b.flash.is_empty()
-                        && wave.is_some_and(|w| w.reaches(gates::COMBAT_FLASH_AND_GAS)))
-                    || (id == "bio_ups"
-                        && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
-                    || weapons::supported_in_wave(&b.id, wave)
-                    || minirose::in_rules(&b.id, wave)
-                    || defense::supported_in_wave(&b.id, wave)
-                    || interface_in_wave(&b.id, wave)
-                    || ((b.drone_cam || b.drone_cam_active)
-                        && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
-                    || (id == "bio_fingerhack"
-                        && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
-                    || (!data.bionic_passives(&b.id).is_empty()
-                        && wave.is_some_and(|w| w.reaches(gates::BIONIC_ENCHANTMENTS)))
-                    || if rules.surgical {
-                        // The parasite and fungal rules add capabilities
-                        // without changing the old surgical catalog hash.
-                        data.bionic_support(b, wave) || b.food_parasite_immune || b.taste_blocker()
-                    } else {
-                        b.supported()
-                    })
+                    || Self::module_supported(data, b, rules, wave)
+                    || rules.surgical && (b.food_parasite_immune || b.taste_blocker()))
                     && n != 0
                     && (n == 1 || b.flags.contains("MULTIINSTALL")),
                 "unsupported bionic or duplicate installation: {id}"
@@ -620,7 +655,8 @@ impl<'a> World<'a> {
         if state.devices.is_some() && self.in_wave(gates::SM_BIONIC_SURVIVAL) {
             state.support = Some(self.map.catalog().support_hash()?);
         }
-        state.validate(self.map.catalog())?;
+        let initial_rules = state.starting_module_rules();
+        state.validate_with(self.map.catalog(), initial_rules)?;
         self.bionics = Some(state);
         Ok(())
     }
