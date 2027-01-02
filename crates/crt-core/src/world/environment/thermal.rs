@@ -516,7 +516,12 @@ impl World<'_> {
         // A legacy body-temperature unit is 2 mC. The lower adjustment
         // always applies. Only use the rest to approach normal temperature.
         let base_offsets = if climate_gear {
-            traits::bodytemp_offsets(self.mutations())
+            traits::bodytemp_offsets(self.mutations().filter(|m| {
+                !matches!(
+                    m.power.as_ref().map(|p| &p.action),
+                    Some(crate::MutationAction::Thermal)
+                ) || self.mutation_powered(&m.id)
+            }))
         } else {
             [0, 0]
         };

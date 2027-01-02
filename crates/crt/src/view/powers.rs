@@ -779,6 +779,11 @@ impl View {
                             "Empty stomach and reduce food poisoning.",
                         )
                         .into(),
+                        MutationAction::Thermal => tr(
+                            "체온을 조절해 열기를 식힙니다.",
+                            "Regulate body temperature against heat.",
+                        )
+                        .into(),
                     };
                     details.push(effect);
                     let c = &power.cost;
