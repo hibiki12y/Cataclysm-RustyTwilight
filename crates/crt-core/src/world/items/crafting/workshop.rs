@@ -3,6 +3,8 @@
 mod furniture;
 mod learning;
 mod maintenance;
+#[cfg(test)]
+mod tests;
 mod weapons;
 use super::{history::Part, Reach, World};
 use crate::{
@@ -581,9 +583,9 @@ impl World<'_> {
                 && !def.flags.contains("NO_REPAIR")
                 && (def.kind != "GUN" || primitive)
                 && batch.position.map_or(true, |p| self.can_access_items(p))
-                && (primitive || reinforcing || self.unloaded_for_work(id))
+                && !self.holds_animal(id)
                 && self.conjured_seconds(id).is_none(),
-            "select a damaged item or an adjustable, empty garment"
+            "select a damaged item or an adjustable garment"
         );
         let (base, practice) = self.repair_difficulty(recipes, &def.id, known);
         for RepairChoice {
@@ -601,7 +603,7 @@ impl World<'_> {
             };
             if usage.reusable.contains(&id)
                 || usage.components.iter().any(|c| c.id == id)
-                || (reinforcing && usage.tools.iter().any(|c| c.id == id))
+                || usage.tools.iter().any(|c| c.id == id)
             {
                 continue;
             }
@@ -873,10 +875,28 @@ impl World<'_> {
         job.worked += u32::try_from(self.elapsed_moves - started)?;
         let workshop = self.items.workshop.as_mut().unwrap();
         workshop.job = None;
-        if self.hp == 0 || self.instance(id).is_none() {
+        let Some(current) = self.instance(id) else {
+            return Ok(());
+        };
+        if self.hp == 0 {
             return Ok(());
         }
         if job.worked < job.total {
+            let current_kind = self.item_id(current.kind);
+            if current_kind != job.kind {
+                // Running tools can revert mid-work (e.g. thermal_suit_on -> thermal_suit);
+                // keep the paused job only if the new kind still matches the plan.
+                let Ok(confirmed) = self.work_plan(recipes, id, &action, known) else {
+                    return Ok(());
+                };
+                if confirmed.tool() != plan.tool()
+                    || confirmed.total != job.total
+                    || confirmed.adjustment() != plan.adjustment()
+                {
+                    return Ok(());
+                }
+                job.kind = current_kind.to_owned();
+            }
             // A later use of an identical spare must not retire this id.
             self.items.isolate(id);
             report.remaining = Some(job.total - job.worked);
@@ -1056,11 +1076,18 @@ impl World<'_> {
             }
             self.items.worn.remove(id);
             self.items.isolate(id);
+            let at = self
+                .instance(id)
+                .and_then(|it| it.position)
+                .unwrap_or(self.player);
+            self.spill_drink(id, at);
+            self.eject_tool_cell(id);
             self.spill_at_item(id);
             if self.gun_upkeep() {
                 self.spill_gun(id)?;
             }
             self.release_toolmods(id, true, self.player)?;
+            self.forget_package(id);
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");
