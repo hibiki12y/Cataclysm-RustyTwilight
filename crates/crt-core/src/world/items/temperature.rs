@@ -296,13 +296,14 @@ impl Batch {
             return Ok(());
         }
         let elapsed = i128::from(world.elapsed_moves);
+        let max_rate = i128::from(world.fastest_rot_options().rot_rate(HOT)).max(HOUR);
         // A weighted mix can round its birth time down by a fraction
         // of one move. Check bounds before adding untrusted save values.
         ensure!(
             world.food_temperature_enabled()
                 && elapsed > 0
                 && self.ages(world)
-                && (-elapsed * HOUR - HOUR + 1..=elapsed * (i128::from(HOT) - HOUR))
+                && (-elapsed * HOUR - HOUR + 1..=elapsed * (max_rate - HOUR))
                     .contains(&self.rot_delta)
                 && self.food_rot(world.elapsed_moves) >= world.minimum_food_rot(),
             "invalid temperature-adjusted food age"
@@ -881,7 +882,7 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Calendar, MapSpec, Survivor, Wave};
+    use crate::{setup::WorldSetup, Calendar, MapSpec, Survivor, Wave};
     use serde_json::json;
 
     const HERE: Point = Point { x: 1, y: 0 };
@@ -1219,5 +1220,184 @@ mod tests {
                 "post-reentry mismatch for wave {wave:?}"
             );
         }
+    }
+
+    /// What: `Batch::validate_rot` scales its upper bound with `ROT_RATE`,
+    /// clamps `max_rate >= HOUR` for low/zero `ROT_RATE`, and still rejects
+    /// out-of-bounds `rot_delta`.
+    /// Why: `ROT_RATE > 1` previously failed reload (`invalid temperature-adjusted
+    /// food age`) because `validate_rot` used unscaled `HOT`, while unclamped
+    /// `ROT_RATE < 0.17` would reject items born after turn 0.
+    /// How: heat a pear beside fire under `ROT_RATE` in `{2, 5, 10, 100, 0, 0.1, 0.5}`,
+    /// round-trip through `snapshot`/`restore_snapshot`, and tamper `rot_delta`
+    /// just past the scaled bounds.
+    #[test]
+    fn validate_rot_scales_with_world_setup_rot_rate_and_clamps_low_rates() {
+        fn make<'a>(data: &'a crate::Catalog) -> World<'a> {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_environment(Calendar::new(135, 14, 91).unwrap(), 7)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_food_temperature().unwrap();
+            w
+        }
+        let spot = Point { x: 2, y: 0 };
+        let fire = Point { x: 3, y: 0 };
+
+        for (rate, mult) in [("2", 2_u32), ("5", 5), ("10", 10), ("100", 100)] {
+            let mut setup = WorldSetup::default();
+            setup.set_option("ROT_RATE", rate).unwrap();
+            let data = crate::catalog::checkout::data().for_world(&setup).unwrap();
+            let mut w = make(&data);
+            let pear = w.place_single_by_id(spot, "pear").unwrap();
+            w.add_field(fire, crate::FieldKind::Fire, 3).unwrap();
+            let max_rate = HOT * mult;
+            let actual = w.food(pear).unwrap().temperature.unwrap().rot_per_hour;
+            assert!(
+                actual > HOT && actual <= max_rate,
+                "ROT_RATE={rate}: expected {HOT} < actual ({actual}) <= {max_rate}"
+            );
+            w.advance_time(600).unwrap();
+
+            let snap = w.snapshot().unwrap();
+            let mut reloaded = make(&data);
+            reloaded
+                .restore_snapshot(&snap, |_| unreachable!())
+                .unwrap_or_else(|e| panic!("ROT_RATE={rate} should reload: {e:#}"));
+            assert_eq!(reloaded.food(pear), w.food(pear));
+
+            // One unit past the scaled ceiling and one unit past the floor must fail.
+            let elapsed = i128::from(w.elapsed_moves);
+            for bad in [
+                elapsed * (i128::from(max_rate) - HOUR) + 1,
+                -elapsed * HOUR - HOUR,
+            ] {
+                let mut raw = serde_json::to_value(&snap).unwrap();
+                raw["zones"][0]["ground"][0]["object"]["rot_delta"] = json!(bad);
+                let forged = serde_json::from_value(raw).unwrap();
+                let err = make(&data)
+                    .restore_snapshot(&forged, |_| unreachable!())
+                    .unwrap_err();
+                assert!(
+                    format!("{err:#}").contains("invalid temperature-adjusted food age"),
+                    "ROT_RATE={rate} bad={bad}: {err:#}"
+                );
+            }
+        }
+
+        for (rate, bad_upper) in [
+            ("0", 1_i128),
+            ("0.1", 1),
+            ("0.5", 600 * (i128::from(HOT / 2) - HOUR) + 1),
+        ] {
+            let mut setup = WorldSetup::default();
+            setup.set_option("ROT_RATE", rate).unwrap();
+            let data = crate::catalog::checkout::data().for_world(&setup).unwrap();
+            let mut w = make(&data);
+            let early = w.place_single_by_id(spot, "pear").unwrap();
+            w.add_field(fire, crate::FieldKind::Fire, 3).unwrap();
+            w.advance_time(300).unwrap();
+            let late = w.place_single_by_id(spot, "pear").unwrap();
+            w.advance_time(300).unwrap();
+
+            let snap = w.snapshot().unwrap();
+            let mut reloaded = make(&data);
+            reloaded
+                .restore_snapshot(&snap, |_| unreachable!())
+                .unwrap_or_else(|e| panic!("ROT_RATE={rate} should reload: {e:#}"));
+            assert_eq!(reloaded.food(early), w.food(early));
+            assert_eq!(reloaded.food(late), w.food(late));
+            if rate == "0" {
+                assert_eq!(reloaded.food(early).unwrap().age_seconds, 0);
+                assert_eq!(reloaded.food(late).unwrap().age_seconds, 0);
+            }
+
+            let mut raw = serde_json::to_value(&snap).unwrap();
+            raw["zones"][0]["ground"][0]["object"]["rot_delta"] = json!(bad_upper);
+            let forged = serde_json::from_value(raw).unwrap();
+            let err = make(&data)
+                .restore_snapshot(&forged, |_| unreachable!())
+                .unwrap_err();
+            assert!(
+                format!("{err:#}").contains("invalid temperature-adjusted food age"),
+                "ROT_RATE={rate} bad_upper={bad_upper}: {err:#}"
+            );
+        }
+    }
+
+    /// What: In-game `WorldSetting::Rot` increases are honored on reload even
+    /// after lowering `ROT_RATE` again, while forged `most_rot > 10_000` is rejected.
+    /// Why: `Batch::validate_rot` must read `fastest_rot_options()` so peak
+    /// mid-game spoilage stays valid across reloads without opening an unbounded
+    /// `most_rot` loophole.
+    /// How: raise `ROT_RATE` to 5x beside fire, age food, lower to 0x, reload,
+    /// and check rejection of both `rot_delta` above 5x `HOT` and `most_rot = 10_001`.
+    #[test]
+    fn validate_rot_tracks_fastest_in_game_setting_and_bounds_most_rot() {
+        let data = crate::catalog::checkout::data();
+        let make = || {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_environment(Calendar::default(), 7).unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_food_temperature().unwrap();
+            w
+        };
+        let spot = Point { x: 2, y: 0 };
+        let fire = Point { x: 3, y: 0 };
+
+        let mut w = make();
+        let pear = w.place_single_by_id(spot, "pear").unwrap();
+        w.add_field(fire, crate::FieldKind::Fire, 3).unwrap();
+        w.set_world_setting(crate::WorldSetting::Rot, 500).unwrap();
+        w.advance_time(600).unwrap();
+        w.set_world_setting(crate::WorldSetting::Rot, 0).unwrap();
+        w.advance_time(300).unwrap();
+
+        let snap = w.snapshot().unwrap();
+        let mut reloaded = make();
+        reloaded
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert_eq!(reloaded.food(pear), w.food(pear));
+
+        // Exceeding the peak 5x rate must fail rot validation.
+        let elapsed = i128::from(w.elapsed_moves);
+        let mut over = serde_json::to_value(&snap).unwrap();
+        over["zones"][0]["ground"][0]["object"]["rot_delta"] =
+            json!(elapsed * (i128::from(HOT * 5) - HOUR) + 1);
+        let err = make()
+            .restore_snapshot(&serde_json::from_value(over).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid temperature-adjusted food age"),
+            "{err:#}"
+        );
+
+        // Forging `most_rot` above the maximum 10_000 (ROT_RATE=100.00) must fail.
+        let mut forged = serde_json::to_value(&snap).unwrap();
+        forged["features"]["settings"]["most_rot"] = json!(10_001);
+        let err = make()
+            .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid world options"),
+            "{err:#}"
+        );
     }
 }

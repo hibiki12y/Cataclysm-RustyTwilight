@@ -40,7 +40,10 @@ impl Subsystem for Settings {
     fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()> {
         let began = initial.world_options().rot;
         ensure!(*self != Self::default(), "empty world options");
-        ensure!(world.world_options().valid(), "invalid world options");
+        ensure!(
+            world.world_options().valid() && world.fastest_rot_options().valid(),
+            "invalid world options"
+        );
         ensure!(
             self.rot.is_some() == self.most_rot.is_some()
                 && self.most_rot >= self.rot

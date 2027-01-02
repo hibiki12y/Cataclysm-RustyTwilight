@@ -236,3 +236,126 @@ fn random_residents_follow_the_world_options() {
     let parsed: crt_core::BnSave = serde_json::from_value(closed).unwrap();
     assert!(parsed.validate().is_err());
 }
+
+/// Saves with high or low `ROT_RATE` in `worldoptions.json` reload cleanly
+/// after warm summer food aging, while tampered food `rot_delta` is rejected.
+#[test]
+fn rot_rate_saves_reload_and_reject_forged_food_age() {
+    let summer = crt_core::Calendar::new(135, 14, 91).unwrap();
+    let hour = 3600 * crt_core::MOVES_PER_TURN;
+    let setup = |rate: &str| {
+        let (save, mut w) = load(&[row("ROT_RATE", rate)]);
+        w.enable_environment(summer, 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_food_temperature().unwrap();
+        (save, w)
+    };
+    let fresh = |save: &BnSave| {
+        let mut w = tactical(save);
+        w.enable_environment(summer, 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_food_temperature().unwrap();
+        w
+    };
+
+    // High ROT_RATE crosses unscaled HOT (21240): ambient summer weather at 10x,
+    // and fire-heated food at 2x and 5x.
+    for (rate, mult, with_fire) in [
+        ("10.00", 10_i128, false),
+        ("2.00", 2, true),
+        ("5.00", 5, true),
+    ] {
+        let (save, mut w) = setup(rate);
+        let spot = w.player();
+        let at = Point {
+            x: spot.x + 1,
+            ..spot
+        };
+        let id = w.place_single_by_id(at, "pear").unwrap();
+        if with_fire {
+            w.add_field(
+                Point {
+                    x: spot.x + 2,
+                    ..spot
+                },
+                crt_core::FieldKind::Fire,
+                3,
+            )
+            .unwrap();
+        }
+        assert!(
+            w.food(id).unwrap().temperature.unwrap().rot_per_hour > 21240,
+            "ROT_RATE={rate} should exceed unscaled HOT (got {:?})",
+            w.food(id).unwrap().temperature
+        );
+        w.advance_time(if with_fire { 600 } else { hour }).unwrap();
+        let snap = w.snapshot().unwrap();
+        let mut resumed = fresh(&save);
+        resumed
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap_or_else(|e| panic!("ROT_RATE={rate} reload failed: {e:#}"));
+        assert_eq!(resumed.food(id), w.food(id));
+
+        let mut broken = serde_json::to_value(&snap).unwrap();
+        let elapsed = i128::from(w.elapsed_moves());
+        let pear = broken["zones"][0]["ground"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["object"]["id"] == json!(id))
+            .unwrap();
+        pear["object"]["rot_delta"] = json!(elapsed * (21240 * mult - 3600) + 1);
+        let err = fresh(&save)
+            .restore_snapshot(&serde_json::from_value(broken).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid temperature-adjusted food age"),
+            "ROT_RATE={rate}: {err:#}"
+        );
+    }
+
+    // Low and zero ROT_RATE keep both initial and newly placed food reloadable,
+    // while still rejecting forged rot_delta above the clamped ceiling.
+    for (rate, max_rate) in [("0.00", 3600_i128), ("0.10", 3600), ("0.50", 21240 / 2)] {
+        let (save, mut w) = setup(rate);
+        let spot = w.player();
+        let at = Point {
+            x: spot.x + 1,
+            ..spot
+        };
+        let early = w.place_single_by_id(at, "pear").unwrap();
+        w.advance_time(hour / 2).unwrap();
+        let late = w.place_single_by_id(at, "pear").unwrap();
+        w.advance_time(hour / 2).unwrap();
+        let snap = w.snapshot().unwrap();
+        let mut resumed = fresh(&save);
+        resumed
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap_or_else(|e| panic!("ROT_RATE={rate} reload failed: {e:#}"));
+        assert_eq!(resumed.food(early), w.food(early));
+        assert_eq!(resumed.food(late), w.food(late));
+        if rate == "0.00" {
+            assert_eq!(resumed.food(early).unwrap().age_seconds, 0);
+            assert_eq!(resumed.food(late).unwrap().age_seconds, 0);
+        }
+
+        let mut broken = serde_json::to_value(&snap).unwrap();
+        let elapsed = i128::from(w.elapsed_moves());
+        let pear = broken["zones"][0]["ground"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["object"]["id"] == json!(early))
+            .unwrap();
+        pear["object"]["rot_delta"] = json!(elapsed * (max_rate - 3600) + 1);
+        let err = fresh(&save)
+            .restore_snapshot(&serde_json::from_value(broken).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid temperature-adjusted food age"),
+            "ROT_RATE={rate}: {err:#}"
+        );
+    }
+}
