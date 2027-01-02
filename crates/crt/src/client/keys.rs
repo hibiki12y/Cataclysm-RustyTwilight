@@ -268,10 +268,40 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         }
         Input::Enter => confirms(game).then_some('.')?,
         Input::Backspace => erases(game).then_some('\u{8}')?,
+        // Wait uses `k` for a duration/alarm shortcut, so physical Up/Down
+        // arrows select rows directly instead of mapping through `k`/`j`.
+        Input::Up | Input::Down
+            if game.panel().is_some_and(|menu| {
+                menu.id == crate::controls::rest::WAIT.id
+                    && menu.edit.is_none()
+                    && menu.cursor.is_none()
+            }) =>
+        {
+            return move_selection(key == Input::Down, game);
+        }
         Input::Up | Input::Down | Input::Left | Input::Right => arrow(key, game)?,
         Input::PageUp | Input::PageDown | Input::Home | Input::End => return jump(key, game),
     };
     Some(Command::Key { key })
+}
+
+/// Move selection by one row in a non-wrapping list without sending `k`/`j`.
+fn move_selection(down: bool, game: &Session) -> Option<Command> {
+    let menu = game.panel()?;
+    let (ids, selected) = panels::visible_choice(game);
+    let index = ids.iter().position(|&id| Some(id) == selected);
+    let next = index.map_or(0, |index| {
+        if down {
+            (index + 1).min(ids.len().saturating_sub(1))
+        } else {
+            index.saturating_sub(1)
+        }
+    });
+    Some(Command::Choose {
+        panel: menu.id.clone(),
+        row: *ids.get(next)?,
+        action: SELECT,
+    })
 }
 
 /// Move the cursor of a list far. Like a click on a row, this only selects it.

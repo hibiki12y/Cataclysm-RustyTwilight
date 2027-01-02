@@ -28,7 +28,7 @@ const DAY: u32 = 24 * HOUR;
 const FIELD: &str = "wait_duration";
 const LIMIT: usize = 64;
 
-pub(in crate::controls) const WAIT: PanelDef = PanelDef {
+pub(crate) const WAIT: PanelDef = PanelDef {
     id: "wait",
     key: None,
     label: ("기다리기", "Wait"),
@@ -81,10 +81,9 @@ fn entries(game: &Session, page: u64, lang: Language) -> Vec<Entry> {
     let mut rows = Vec::new();
     let mut add = |key: char, label: &str, choice| {
         let id = (page << 8) | u64::from(key);
-        rows.push(Entry {
-            row: PanelRow::new(id, [key.to_string(), label.to_owned()]),
-            choice,
-        });
+        let mut row = PanelRow::new(id, [key.to_string(), label.to_owned()]);
+        row.shortcut = Some(key);
+        rows.push(Entry { row, choice });
     };
     match page {
         CLOCK if clock => {

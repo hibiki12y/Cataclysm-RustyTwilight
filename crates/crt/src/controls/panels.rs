@@ -1528,6 +1528,22 @@ impl Session<'_> {
         true
     }
 
+    /// Return the visible enabled row whose displayed shortcut matches `key`
+    /// while no text editor or map cursor is active.
+    pub(in crate::controls) fn panel_shortcut(
+        &self,
+        key: char,
+    ) -> Option<crate::view::panels::PanelRow> {
+        let menu = self.panel()?;
+        if menu.edit.is_some() || menu.cursor.is_some() {
+            return None;
+        }
+        data::current(self, Language::default())?
+            .rows
+            .into_iter()
+            .find(|row| row.enabled && row.shortcut == Some(key))
+    }
+
     pub(super) fn panel_key(&mut self, key: char) -> Result<()> {
         if self.panel.edit.is_some() {
             return self.edit_key(key);
