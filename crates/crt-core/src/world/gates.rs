@@ -459,6 +459,7 @@ pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05
 pub const SM_VITAMINS: u16 = 3; // S08
 pub const SPELL_LEARN_SPELLS: u16 = 33; // #319 SPELL learn_spells unlocks linked spells on level-up
+pub const SPELL_VERBAL_MOUTH_ENCUMBRANCE: u16 = OPEN; // #601 VERBAL mouth encumbrance and SILENT_SPELL/SUBTLE_SPELL in spell failure
 pub const SURVIVOR_FACING: u16 = 18; // persist survivor facing across reload and refresh
 pub const UI_ADVANCED_INVENTORY: u16 = 3; // U05
 pub const UI_CLOCK_ALARM: u16 = 3; // U06
