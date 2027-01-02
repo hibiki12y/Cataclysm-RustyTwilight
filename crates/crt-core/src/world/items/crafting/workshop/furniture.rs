@@ -66,7 +66,7 @@ impl World<'_> {
             && !def.flags.contains("NO_REPAIR")
             && def.kind != "GUN"
             && batch.position.map_or(true, |p| self.can_access_items(p))
-            && self.unloaded_for_work(id)
+            && !self.holds_animal(id)
             && self.conjured_seconds(id).is_none()
             && recipes.repairs(def, true).iter().any(|c| c.tool == tool)
     }
