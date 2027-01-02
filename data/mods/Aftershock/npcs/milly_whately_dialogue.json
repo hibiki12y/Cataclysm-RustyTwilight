@@ -120,7 +120,7 @@
     "id": "MISSION_migo_biology_2",
     "type": "mission_definition",
     "name": "Migo Resin",
-    "description": "Find 56 chunks of mi-go resin.",
+    "description": "Find 50 chunks of mi-go resin.",
     "goal": "MGOAL_FIND_ITEM",
     "difficulty": 6,
     "value": 0,
@@ -216,7 +216,7 @@
       "assign_mission_target": {
         "om_terrain": "whately_lmoe_under_first_floor",
         "om_special": "Strange LMOE Shelter",
-        "z": 0,
+        "z": -1,
         "reveal_radius": 3,
         "must_see": false,
         "random": true,
@@ -224,6 +224,18 @@
       },
       "update_mapgen": { "place_npcs": [ { "class": "cyrus_whately", "x": 11, "y": 10, "target": true } ] }
     },
-    "end": { "opinion": { "trust": 1, "value": 1 }, "effect": [ { "u_buy_item": "millyficents_diary", "count": 1 } ] }
+    "end": {
+      "opinion": { "trust": 1, "value": 1 },
+      "effect": [ { "u_buy_item": "millyficents_diary", "count": 1 } ],
+      "update_mapgen": {
+        "om_terrain": "mortuary_2story",
+        "place_nested": [
+          { "chunks": [ "whately_cousin_update" ], "x": 11, "y": 13 },
+          { "chunks": [ "whately_cousin_update" ], "x": 12, "y": 15 },
+          { "chunks": [ "whately_bioturret_update" ], "x": 7, "y": 10 },
+          { "chunks": [ "whately_bioturret_update" ], "x": 16, "y": 10 }
+        ]
+      }
+    }
   }
 ]
