@@ -144,6 +144,43 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+/// Fold BN sub-parts into CRT's six main body-part health pools during wound import.
+fn wound_part(bp: &str) -> Option<BodyPart> {
+    match bp {
+        "eyes" | "mouth" => Some(BodyPart::Head),
+        "hand_l" => Some(BodyPart::ArmL),
+        "hand_r" => Some(BodyPart::ArmR),
+        "foot_l" => Some(BodyPart::LegL),
+        "foot_r" => Some(BodyPart::LegR),
+        _ => BodyPart::from_id(bp).map(BodyPart::main),
+    }
+}
+
+fn wound_slot(kind: Kind) -> u8 {
+    match kind {
+        Kind::Bleed => 1,
+        Kind::Bite | Kind::Infected => 2,
+        Kind::Bandaged => 4,
+        Kind::Disinfected => 8,
+        Kind::Broken => 16,
+    }
+}
+
+/// Merge two wounds mapped to the same main body-part slot, preferring
+/// `Infected` over `Bite` and retaining the stronger intensity, duration,
+/// and dressing healing counter otherwise.
+fn merge_wound(existing: &mut Wound, incoming: Wound) {
+    match (existing.kind, incoming.kind) {
+        (Kind::Bite, Kind::Infected) => *existing = incoming,
+        (Kind::Infected, Kind::Bite) => {}
+        _ => {
+            existing.seconds = existing.seconds.max(incoming.seconds);
+            existing.intensity = existing.intensity.max(incoming.intensity);
+            existing.damage = existing.damage.max(incoming.damage);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Actors {
@@ -322,16 +359,14 @@ impl Actors {
                     }
                     _ => None,
                 };
-                if let (Some(kind), Some(part)) = (kind, BodyPart::from_id(bp)) {
+                if let (Some(kind), Some(part)) = (kind, wound_part(bp)) {
                     let mut damage = 0;
                     if matches!(kind, Kind::Bandaged | Kind::Disinfected) {
                         let disinfect = matches!(kind, Kind::Disinfected);
                         data.injury_rules()
                             .treatment()
                             .context("missing BN dressing rules")?;
-                        let health = player
-                            .body
-                            .get(BodyPart::from_id(bp).map_or(bp, |p| p.main().id()));
+                        let health = player.body.get(part.id());
                         let raw = health.and_then(|h| {
                             if disinfect {
                                 h.damage_disinfected
@@ -358,13 +393,23 @@ impl Actors {
                             "invalid BN bleeding"
                         );
                     }
-                    result.wounds.push(Wound {
+                    let incoming = Wound {
                         kind,
-                        part: part.main(),
+                        part,
                         seconds,
                         intensity,
                         damage,
-                    });
+                    };
+                    let slot = wound_slot(incoming.kind);
+                    if let Some(existing) = result
+                        .wounds
+                        .iter_mut()
+                        .find(|w| w.part == incoming.part && wound_slot(w.kind) == slot)
+                    {
+                        merge_wound(existing, incoming);
+                    } else {
+                        result.wounds.push(incoming);
+                    }
                 } else {
                     let condition = match id {
                         "downed" => Some(Downed),
@@ -526,13 +571,13 @@ impl Actors {
                 wound.damage == 0 || matches!(wound.kind, Kind::Bandaged | Kind::Disinfected),
                 "invalid or duplicate imported BN wound"
             );
-            let (bit, cap) = match wound.kind {
-                Kind::Bleed => (1, 255),
-                Kind::Bite => (2, 2),
-                Kind::Infected => (2, 3),
-                Kind::Bandaged => (4, 16),
-                Kind::Disinfected => (8, 16),
-                Kind::Broken => (16, 1),
+            let bit = wound_slot(wound.kind);
+            let cap = match wound.kind {
+                Kind::Bleed => 255,
+                Kind::Bite => 2,
+                Kind::Infected => 3,
+                Kind::Bandaged | Kind::Disinfected => 16,
+                Kind::Broken => 1,
             };
             // A broken limb has no clock, and no vital part breaks.
             let first = u32::from(!matches!(wound.kind, Kind::Broken));
@@ -730,5 +775,194 @@ impl BnSave {
                 .import_combat_conditions(&actors.conditions, self.includes_native_mount_fear())?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::checkout;
+    use serde_json::json;
+
+    fn save_text(effects: Value) -> String {
+        let body: BTreeMap<&str, Value> = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"]
+            .into_iter()
+            .map(|part| (part, json!({"hp_cur": 84, "hp_max": 84})))
+            .collect();
+        let save = json!({
+            "turn": 1000,
+            "calendar_start": 0,
+            "player": {
+                "id": 1,
+                "name": "Tester",
+                "abs_pos": [2400, 2400, 0],
+                "str_max": 8,
+                "dex_max": 8,
+                "int_max": 8,
+                "per_max": 8,
+                "stamina": 8000,
+                "stored_calories": 17500,
+                "body": body,
+                "effects": effects,
+            },
+            "active_monsters": []
+        });
+        format!("# version 30\n{save}\n")
+    }
+
+    /// What: simultaneous wounds on `head` and `eyes` (`bleed`, `bite`,
+    /// `infected`, `bandaged`, `disinfected`, and mixed `bite`+`infected`) must
+    /// merge onto `BodyPart::Head` instead of aborting import. Why: GH-624
+    /// rejected valid BN saves with `"invalid or duplicate imported BN wound"`.
+    /// How: parse BN v30 saves through `BnSave::parse` and inspect merged wounds.
+    #[test]
+    fn head_and_eyes_wounds_merge_instead_of_aborting() {
+        let data = checkout::data();
+        for (id, expected_kind, max_dur, max_int) in [
+            ("bleed", Kind::Bleed, 180, 2),
+            ("bite", Kind::Bite, 240, 2),
+            ("infected", Kind::Infected, 300, 3),
+            ("bandaged", Kind::Bandaged, 200, 2),
+            ("disinfected", Kind::Disinfected, 220, 2),
+        ] {
+            let effects = json!({
+                id: {
+                    "1": {"eff_type": id, "bp": "head", "duration": 180, "intensity": 1},
+                    "2": {"eff_type": id, "bp": "eyes", "duration": max_dur, "intensity": max_int},
+                }
+            });
+            let save = BnSave::parse(&save_text(effects), data)
+                .unwrap_or_else(|e| panic!("{id} head+eyes failed: {e:#}"));
+            let actors = save.actors.unwrap();
+            assert_eq!(actors.wounds.len(), 1, "{id}: {:?}", actors.wounds);
+            let w = &actors.wounds[0];
+            assert_eq!(w.part, BodyPart::Head);
+            assert_eq!(
+                std::mem::discriminant(&w.kind),
+                std::mem::discriminant(&expected_kind)
+            );
+            assert_eq!(w.seconds, max_dur);
+            assert_eq!(w.intensity, max_int);
+            assert!(actors.dormant.is_empty(), "{id}: {:?}", actors.dormant);
+        }
+
+        // Mixed bite + infected sharing slot bit 2 upgrades to Infected in either order.
+        for (head_id, eyes_id) in [("bite", "infected"), ("infected", "bite")] {
+            let (head_dur, eyes_dur) = (2000, 500);
+            let expected_dur = if head_id == "infected" {
+                head_dur
+            } else {
+                eyes_dur
+            };
+            let effects = json!({
+                head_id: {"1": {"eff_type": head_id, "bp": "head", "duration": head_dur, "intensity": 1}},
+                eyes_id: {"2": {"eff_type": eyes_id, "bp": "eyes", "duration": eyes_dur, "intensity": 2}},
+            });
+            let save = BnSave::parse(&save_text(effects), data).unwrap();
+            let actors = save.actors.unwrap();
+            assert_eq!(actors.wounds.len(), 1);
+            let w = &actors.wounds[0];
+            assert_eq!(w.part, BodyPart::Head);
+            assert!(matches!(w.kind, Kind::Infected));
+            assert_eq!(w.seconds, expected_dur);
+        }
+    }
+
+    /// What: wounds on `mouth`, `hand_l`, `hand_r`, `foot_l`, and `foot_r`
+    /// map to their matching main body parts (`Head`, `ArmL`, `ArmR`, `LegL`,
+    /// `LegR`) rather than dropping into inert `dormant` rows, and merge with
+    /// wounds on the main part while `validate` still rejects duplicates.
+    /// Why: GH-624 silenced active extremity and mouth wounds on BN import.
+    /// How: parse BN v30 saves via `BnSave::parse` and test `validate()` directly.
+    #[test]
+    fn subpart_wounds_map_to_main_limbs_and_validate_stays_strict() {
+        let data = checkout::data();
+        for (key, bp, expected_part) in [
+            ("3", "mouth", BodyPart::Head),
+            ("6", "hand_l", BodyPart::ArmL),
+            ("7", "hand_r", BodyPart::ArmR),
+            ("10", "foot_l", BodyPart::LegL),
+            ("11", "foot_r", BodyPart::LegR),
+        ] {
+            let effects = json!({
+                "bleed": {
+                    key: {"eff_type": "bleed", "bp": bp, "duration": 300, "intensity": 2}
+                }
+            });
+            let save = BnSave::parse(&save_text(effects), data).unwrap();
+            assert!(
+                !save
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains("without their behaviour")),
+                "{bp}: {:?}",
+                save.warnings()
+            );
+            let actors = save.actors.unwrap();
+            assert!(actors.dormant.is_empty(), "{bp}: {:?}", actors.dormant);
+            assert_eq!(actors.wounds.len(), 1, "{bp}: {:?}", actors.wounds);
+            assert_eq!(actors.wounds[0].part, expected_part);
+            assert_eq!(actors.wounds[0].seconds, 300);
+            assert_eq!(actors.wounds[0].intensity, 2);
+        }
+
+        // Limb breakage on hand_l maps to ArmL, and arm_l+hand_l bleed merges.
+        let effects = json!({
+            "bleed": {
+                "4": {"eff_type": "bleed", "bp": "arm_l", "duration": 100, "intensity": 1},
+                "6": {"eff_type": "bleed", "bp": "hand_l", "duration": 250, "intensity": 3},
+            },
+            "disabled": {
+                "6": {"eff_type": "disabled", "bp": "hand_l", "duration": 0, "intensity": 1, "permanent": true}
+            }
+        });
+        let save = BnSave::parse(&save_text(effects), data).unwrap();
+        let actors = save.actors.as_ref().unwrap();
+        assert!(actors.dormant.is_empty());
+        assert_eq!(actors.wounds.len(), 2);
+        let bleed = actors
+            .wounds
+            .iter()
+            .find(|w| matches!(w.kind, Kind::Bleed))
+            .unwrap();
+        assert_eq!(
+            (bleed.part, bleed.seconds, bleed.intensity),
+            (BodyPart::ArmL, 250, 3)
+        );
+        let broken = actors
+            .wounds
+            .iter()
+            .find(|w| matches!(w.kind, Kind::Broken))
+            .unwrap();
+        assert_eq!(broken.part, BodyPart::ArmL);
+
+        // validate() still rejects malformed/duplicate entries directly.
+        let mut dup = save.clone();
+        dup.actors.as_mut().unwrap().wounds.push(Wound {
+            kind: Kind::Bleed,
+            part: BodyPart::ArmL,
+            seconds: 100,
+            intensity: 1,
+            damage: 0,
+        });
+        let err = dup.actors.as_ref().unwrap().validate(&dup).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("invalid or duplicate imported BN wound"));
+
+        let mut bad_vital = save;
+        bad_vital.actors.as_mut().unwrap().wounds.push(Wound {
+            kind: Kind::Broken,
+            part: BodyPart::Head,
+            seconds: 0,
+            intensity: 1,
+            damage: 0,
+        });
+        assert!(bad_vital
+            .actors
+            .as_ref()
+            .unwrap()
+            .validate(&bad_vital)
+            .is_err());
     }
 }
