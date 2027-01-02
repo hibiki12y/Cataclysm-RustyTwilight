@@ -154,10 +154,22 @@ impl World<'_> {
             return 1.;
         }
         let mut fail = (f64::from(effective - 30) / 30.).powi(2);
-        if spell.flags.contains("SOMATIC") {
+        let verbal_gate = self.in_wave(super::super::gates::SPELL_VERBAL_MOUTH_ENCUMBRANCE);
+        let has_trait_flag =
+            |flag: &str| verbal_gate && self.mutations().any(|m| m.traits.flags.contains(flag));
+        if spell.flags.contains("SOMATIC") && !has_trait_flag("SUBTLE_SPELL") {
             let arms = self.clothing_encumbrance(BodyPart::ArmL)
                 + self.clothing_encumbrance(BodyPart::ArmR);
             fail += f64::from(arms.saturating_sub(spell.arm_threshold)) / 200.;
+        }
+        if verbal_gate && spell.flags.contains("VERBAL") && !has_trait_flag("SILENT_SPELL") {
+            let mouth = self.site_encumbrance(crate::BodySite::Mouth)
+                + if self.natural_body() {
+                    0
+                } else {
+                    self.implant_encumbrance(crate::BodySite::Mouth.id())
+                };
+            fail += f64::from(mouth.saturating_sub(5)) / 100.;
         }
         if spell.flags.contains("CONCENTRATE") {
             fail *= 100. / f64::from(self.training().map_or(100, |t| t.focus.max(1)));
@@ -341,6 +353,230 @@ mod tests {
             .award(prereq, threshold(2), false);
         old.learn_linked_spells(prereq);
         assert_eq!(old.learned_spell_level("linked_spell"), None);
+        Ok(())
+    }
+
+    /// What: `VERBAL` spells add `max(0, mouth_encumbrance - 5) / 100` to
+    /// failure chance unless the caster has a `SILENT_SPELL` trait flag,
+    /// `SOMATIC` arm encumbrance is skipped by `SUBTLE_SPELL`, `CONCENTRATE`
+    /// scales the post-encumbrance failure chance, and `0.284.0` keeps legacy
+    /// behavior.
+    /// Why: guards issue #601 against `VERBAL` ignoring mouth encumbrance and
+    /// missing `SILENT_SPELL`/`SUBTLE_SPELL` flags while preserving replay
+    /// compatibility for pre-`0.285.0` saves.
+    /// How: build a catalog with mouth gear at encumbrances 5, 6, and 30,
+    /// arm gear at 33, `SILENT_SPELL`/`SUBTLE_SPELL` mutations, and `VERBAL`,
+    /// `SILENT`, `SOMATIC`, and `VERBAL+CONCENTRATE` spells, then check
+    /// `spell_progress().failure_bps` across `Wave::CURRENT` and `0.284.0`.
+    #[test]
+    fn verbal_spell_failure_includes_mouth_encumbrance_and_respects_flags() -> Result<()> {
+        let mut data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"material","id":"cloth","chip_resist":6,"bash_resist":1,"cut_resist":1,"bullet_resist":1,"soft":true},
+                {"type":"ARMOR","id":"mask_5","name":"light mask","weight":"100 g","volume":"100 ml","material":"cloth","material_thickness":1,"armor_portion_data":[{"covers":["mouth"],"coverage":100,"encumbrance":5}]},
+                {"type":"ARMOR","id":"mask_6","name":"snug mask","weight":"100 g","volume":"100 ml","material":"cloth","material_thickness":1,"armor_portion_data":[{"covers":["mouth"],"coverage":100,"encumbrance":6}]},
+                {"type":"ARMOR","id":"mask_30","name":"heavy mask","weight":"500 g","volume":"500 ml","material":"cloth","material_thickness":2,"armor_portion_data":[{"covers":["mouth","eyes"],"coverage":100,"encumbrance":30}]},
+                {"type":"ARMOR","id":"coat_arms","name":"heavy coat","weight":"1 kg","volume":"2 L","material":"cloth","material_thickness":3,"armor_portion_data":[{"covers":["arms"],"coverage":100,"encumbrance":33}]},
+                {"type":"mutation","id":"TEST_SILENT_SPELL","name":"Silent","points":3,"description":"silent","flags":["SILENT_SPELL"]},
+                {"type":"mutation","id":"TEST_SUBTLE_SPELL","name":"Subtle","points":3,"description":"subtle","flags":["SUBTLE_SPELL"]},
+                {"type":"SPELL","id":"verbal_spell","name":"Verbal","description":"x","effect":"target_attack","energy_source":"MANA","damage_type":"bash","valid_targets":["hostile"],"max_level":5,"min_damage":1,"max_damage":5,"min_range":1,"max_range":3,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100,"difficulty":1,"skill":"spellcraft","scale_int":true,"flags":["VERBAL"]},
+                {"type":"SPELL","id":"silent_spell","name":"Silent","description":"x","effect":"target_attack","energy_source":"MANA","damage_type":"bash","valid_targets":["hostile"],"max_level":5,"min_damage":1,"max_damage":5,"min_range":1,"max_range":3,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100,"difficulty":1,"skill":"spellcraft","scale_int":true,"flags":["SILENT"]},
+                {"type":"SPELL","id":"somatic_spell","name":"Somatic","description":"x","effect":"target_attack","energy_source":"MANA","damage_type":"bash","valid_targets":["hostile"],"max_level":5,"min_damage":1,"max_damage":5,"min_range":1,"max_range":3,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100,"difficulty":1,"skill":"spellcraft","scale_int":true,"flags":["SOMATIC"]},
+                {"type":"SPELL","id":"verbal_conc","name":"Verbal Conc","description":"x","effect":"target_attack","energy_source":"MANA","damage_type":"bash","valid_targets":["hostile"],"max_level":5,"min_damage":1,"max_damage":5,"min_range":1,"max_range":3,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100,"difficulty":1,"skill":"spellcraft","scale_int":true,"flags":["VERBAL","CONCENTRATE"]}
+            ])
+            .to_string(),
+        )?;
+        let mn = crate::catalog::checkout::data_root().join("mods/MagicalNights");
+        data.enable_spell_progression(&mn)?;
+
+        let make = |wave: crate::Wave,
+                    worn: Option<&str>,
+                    traits: &[&str],
+                    focus: Option<u16>|
+         -> Result<World<'_>> {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"})).unwrap();
+            let mut w = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            let survivor = Survivor::new(&data);
+            w.set_survivor(survivor)?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            if let Some(f) = focus {
+                let mut profile = crate::character::CharacterProfile::valley(survivor, 1);
+                for &t in traits {
+                    profile.traits.insert(t.into());
+                }
+                w.enable_training(&profile)?;
+                if let Some(tr) = w.training.as_mut() {
+                    tr.focus = f;
+                }
+            }
+            if !traits.is_empty() {
+                w.enable_mutations(traits)?;
+            }
+            w.enable_magic(
+                8,
+                &[
+                    ("verbal_spell", 0),
+                    ("silent_spell", 0),
+                    ("somatic_spell", 0),
+                    ("verbal_conc", 0),
+                ],
+            )?;
+            if let Some(item_id) = worn {
+                let item = w.give_starting_item(data.item_kind(item_id).unwrap())?;
+                let out = w.apply(crate::Action::ToggleInstance(item));
+                assert!(matches!(out, crate::Outcome::Worn(_)), "{item_id}: {out:?}");
+            }
+            Ok(w)
+        };
+
+        let cur = crate::Wave::CURRENT;
+        let old = crate::Wave::of_release("0.284.0").unwrap();
+        let fail_bps = |w: &World<'_>, id: &str| w.spell_progress(id).unwrap().failure_bps;
+
+        // Mouth encumbrance 0 and 5 stay at base 6400; 6 adds +100; 30 adds +2500.
+        assert_eq!(fail_bps(&make(cur, None, &[], None)?, "verbal_spell"), 6400);
+        assert_eq!(
+            fail_bps(&make(cur, Some("mask_5"), &[], None)?, "verbal_spell"),
+            6400
+        );
+        assert_eq!(
+            fail_bps(&make(cur, Some("mask_6"), &[], None)?, "verbal_spell"),
+            6500
+        );
+        assert_eq!(
+            fail_bps(&make(cur, Some("mask_30"), &[], None)?, "verbal_spell"),
+            8900
+        );
+
+        // Non-verbal SILENT spell is unaffected by mouth encumbrance.
+        assert_eq!(
+            fail_bps(&make(cur, Some("mask_30"), &[], None)?, "silent_spell"),
+            6400
+        );
+
+        // SILENT_SPELL trait flag skips VERBAL mouth encumbrance.
+        assert_eq!(
+            fail_bps(
+                &make(cur, Some("mask_30"), &["TEST_SILENT_SPELL"], None)?,
+                "verbal_spell"
+            ),
+            6400
+        );
+
+        // SOMATIC arm encumbrance: 33*2=66, (66-20)/200 = +0.23 -> 8700; SUBTLE_SPELL skips it.
+        assert_eq!(
+            fail_bps(&make(cur, Some("coat_arms"), &[], None)?, "somatic_spell"),
+            8700
+        );
+        assert_eq!(
+            fail_bps(
+                &make(cur, Some("coat_arms"), &["TEST_SUBTLE_SPELL"], None)?,
+                "somatic_spell"
+            ),
+            6400
+        );
+
+        // VERBAL + CONCENTRATE: (0.64 + 0.01) * (100 / 80) = 0.8125 -> 8125 bps.
+        assert_eq!(
+            fail_bps(&make(cur, Some("mask_6"), &[], Some(80))?, "verbal_conc"),
+            8125
+        );
+
+        // Pre-0.285.0 wave preserves legacy failure calculation for replay compatibility.
+        assert_eq!(
+            fail_bps(&make(old, Some("mask_30"), &[], None)?, "verbal_spell"),
+            6400
+        );
+        assert_eq!(
+            fail_bps(
+                &make(old, Some("coat_arms"), &["TEST_SUBTLE_SPELL"], None)?,
+                "somatic_spell"
+            ),
+            8700
+        );
+        Ok(())
+    }
+
+    /// What: real `MagicalNights` `VERBAL` spells (`create_atomic_light`,
+    /// `bless`) gain +2500 bps when wearing `mask_gas` (mouth enc 30 -> 8900),
+    /// ignore `bandana` (mouth enc 1 <= 5 -> 6400), gain +300 bps with
+    /// `mask_dust` (mouth enc 8 -> 6700), and skip the penalty with
+    /// `MANA_SILENT_SPELL`, while `magic_missile` (`SOMATIC`) ignores `mask_gas`.
+    /// Why: end-to-end check against real BN/MagicalNights data for issue #601.
+    /// How: load `MagicalNights` via `ModIndex`, equip real mouth/arm gear and
+    /// `MANA_SILENT_SPELL`/`MANA_SUBTLE_SPELL`, and compare `failure_bps`.
+    #[test]
+    fn magical_nights_verbal_spells_use_mask_gas_and_manatouched_flags() -> Result<()> {
+        let root = crate::catalog::checkout::data_root().join("mods");
+        let index = crate::mods::ModIndex::discover(&root)?;
+        let plan = index.resolve_existing(&["MagicalNights"])?;
+        let mut data = plan.load_for_mission()?;
+        let mn = plan.root("MagicalNights").unwrap();
+        data.enable_spell_effects(mn)?;
+
+        let make = |worn: Option<&str>, traits: &[&str]| -> Result<World<'_>> {
+            let floor = crate::Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            let mut w = World::new(
+                crate::Map::from_cells(&data, 5, 5, vec![floor; 25]),
+                Point { x: 2, y: 2 },
+            )?;
+            w.enable_wave(crate::Wave::CURRENT)?;
+            w.set_survivor(Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            w.enable_environment(crate::Calendar::default(), 42)?;
+            if !traits.is_empty() {
+                w.enable_mutations(traits)?;
+            }
+            w.enable_magic(
+                8,
+                &[
+                    ("create_atomic_light", 0),
+                    ("bless", 0),
+                    ("magic_missile", 0),
+                ],
+            )?;
+            if let Some(id) = worn {
+                let item = w.give_starting_item(data.item_kind(id).unwrap())?;
+                let out = w.apply(crate::Action::ToggleInstance(item));
+                assert!(matches!(out, crate::Outcome::Worn(_)), "{id}: {out:?}");
+            }
+            Ok(w)
+        };
+        let fail_bps = |w: &World<'_>, id: &str| w.spell_progress(id).unwrap().failure_bps;
+
+        let bare = make(None, &[])?;
+        assert_eq!(fail_bps(&bare, "create_atomic_light"), 6400);
+        assert_eq!(fail_bps(&bare, "bless"), 6400);
+        assert_eq!(fail_bps(&bare, "magic_missile"), 6400);
+
+        let bandana = make(Some("bandana"), &[])?;
+        assert_eq!(fail_bps(&bandana, "create_atomic_light"), 6400);
+
+        let dust = make(Some("mask_dust"), &[])?;
+        assert_eq!(fail_bps(&dust, "create_atomic_light"), 6700);
+        assert_eq!(fail_bps(&dust, "bless"), 6700);
+
+        let gas = make(Some("mask_gas"), &[])?;
+        assert_eq!(fail_bps(&gas, "create_atomic_light"), 8900);
+        assert_eq!(fail_bps(&gas, "bless"), 8900);
+        assert_eq!(fail_bps(&gas, "magic_missile"), 6400);
+
+        let silent = make(Some("mask_gas"), &["MANA_SILENT_SPELL"])?;
+        assert_eq!(fail_bps(&silent, "create_atomic_light"), 6400);
+        assert_eq!(fail_bps(&silent, "bless"), 6400);
+
+        let turnout = make(Some("bunker_coat"), &[])?;
+        assert!(fail_bps(&turnout, "magic_missile") > 6400);
+        let subtle = make(Some("bunker_coat"), &["MANA_SUBTLE_SPELL"])?;
+        assert_eq!(fail_bps(&subtle, "magic_missile"), 6400);
         Ok(())
     }
 }
