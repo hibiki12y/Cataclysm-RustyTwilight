@@ -34,6 +34,8 @@ mod chat;
 mod diary;
 #[cfg(test)]
 mod nearby;
+#[cfg(test)]
+mod panels;
 
 use alike::{Lower, Remembered, Shown};
 
@@ -529,31 +531,37 @@ impl<'a> WireSnapshot<'a> {
             recipes,
             heard,
         } = snapshot;
-        // Both list data and the text screen can echo a draft. Personal diary
-        // entries, drafts, and delete confirmations stay private. A V search
-        // or priority also changes which items are shown or highlighted.
-        // The selected creature's a/r buttons disclose personal rules.
+        // Both list data and the text screen can echo a draft or active filter.
+        // Chat's ordinary `/` menu search stays public (only its character-
+        // limited speech drafts are private); on every other ListPanel, active
+        // text edits and filters stay private. Personal diary and preference
+        // panels stay private altogether. A V search or priority also changes
+        // which items are shown or highlighted, and the selected creature's
+        // a/r buttons disclose personal rules.
         let private_query = redact_seed
             && list.as_ref().is_some_and(|panel| {
-                panel.id == "chat"
-                    && panel
+                if panel.id == "chat" {
+                    panel
                         .edit
                         .as_ref()
                         .is_some_and(|edit| edit.char_limit.is_some())
-                    || panel.id == crate::safe_mode::PANEL.id
-                    || panel.id == crate::view::diary::ID
-                    || panel.id == crate::controls::look::LIST_ITEMS.id
-                        && (panel.edit.is_some()
-                            || !panel.filter.is_empty()
-                            || panel.actions.iter().any(|action| {
+                } else {
+                    panel.edit.is_some()
+                        || !panel.filter.is_empty()
+                        || panel.id == crate::safe_mode::PANEL.id
+                        || panel.id == crate::view::diary::ID
+                        || panel.id == crate::controls::options::PANEL.id
+                        || matches!(panel.id, "auto_notes" | "distractions")
+                        || panel.id == crate::controls::look::LIST_ITEMS.id
+                            && (panel.actions.iter().any(|action| {
                                 action.key.is_some_and(|key| {
                                     matches!(key, 'a' | 'r') && !panel.whole.contains(&key)
                                 })
-                            })
-                            || panel
+                            }) || panel
                                 .nearby
                                 .as_ref()
                                 .is_some_and(|v| v.high_priority || v.low_priority))
+                }
             });
         let private_panel = private_query || redact_seed && spectator_scene.is_some();
         let (screen, overmap_mini) = match public_chart {
