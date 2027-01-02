@@ -427,7 +427,7 @@ impl ItemMenu {
     }
 
     pub(crate) fn selector_back(&self) -> Option<char> {
-        if self.pickup.is_some() {
+        if self.pickup.is_some() || self.editing {
             return Some('\u{1b}');
         }
         self.selector?;
