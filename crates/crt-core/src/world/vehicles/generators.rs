@@ -6,7 +6,7 @@
 //! that it can have something to give.
 use super::{
     systems::{Case, System},
-    tank_capacity, PartDefinition, Vehicle, VehicleCatalog, VehiclePart, World,
+    tank_capacity, PartDefinition, Pool, Store, Vehicle, VehicleCatalog, VehiclePart, World,
 };
 use crate::{overmap::LevelCoord, Catalog, Map, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -357,6 +357,57 @@ fn rain_tank(
     })
 }
 
+/// Whether a working `WATER_PURIFIER` part sits on the same mount as `offset`.
+fn has_purifier(v: &Vehicle, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
+    v.working(data)
+        .any(|(p, d)| p.offset == offset && d.has_flag("WATER_PURIFIER"))
+}
+
+/// Battery joules required per water charge purified by a `WATER_PURIFIER`
+/// part (BN `itype_water_purifier->charges_to_use()`, 1 kJ per battery charge).
+fn purify_cost_per_charge_j(items: &Catalog) -> u64 {
+    let charges = items
+        .item_definition("water_purifier")
+        .map_or(1, |d| u64::from(d.charges_per_use.max(1)));
+    charges.saturating_mul(1000)
+}
+
+/// Deduct `joules` from the vehicle's shared power network (local battery,
+/// jumper cables, multi-deck joins, and connected grids) without partial
+/// drains.
+fn draw_purifier_power(world: &mut World<'_>, id: u32, joules: u64) -> bool {
+    let Some(fleet) = world.fleet.as_ref() else {
+        return false;
+    };
+    let linked = world.linked_charge_j(&fleet.state, id).is_some();
+    if !linked {
+        if world.vehicle_network_charge_j(id).unwrap_or(0) < joules {
+            return false;
+        }
+        let missing = world.draw_vehicle_power(id, joules);
+        debug_assert_eq!(missing, 0);
+        return true;
+    }
+    let order = world.resolve_links(&fleet.state).walk(Store::Vehicle(id));
+    let mut banks = world.circuits(world.elapsed_moves);
+    if world.walk_charge_j(&fleet.state, &banks, &order) < joules {
+        return false;
+    }
+    let state = &mut world.fleet.as_mut().expect("enabled").state;
+    let cables = state.cables.as_mut().expect("linked");
+    let mut pool = Pool {
+        vehicles: &mut state.vehicles,
+        capacities: &[],
+        banks: &mut banks,
+        cables: &mut cables.grid,
+    };
+    let missing = pool.draw(&order, joules);
+    debug_assert_eq!(missing, 0);
+    world.commit_banks(&banks);
+    world.reconcile_vehicle_power();
+    true
+}
+
 /// Fill the tanks under the funnels for each minute that has begun.
 fn pass(world: &mut World<'_>, id: u32, start: u64) {
     let second = u64::from(MOVES_PER_TURN);
@@ -364,64 +415,107 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
     if minutes.is_empty() {
         return;
     }
-    let Some((sky, buried)) = world.vehicle(id).map(|v| {
+    let purifier_wave = world.in_wave(crate::world::gates::VEH_FUNNEL_PURIFIER);
+    let Some((buried, funnels)) = world.fleet.as_ref().and_then(|fleet| {
+        let v = fleet.state.vehicles.get(id.checked_sub(1)? as usize)?;
+        let sky = world.sky_zone(v);
         let buried = level(world, v).is_some_and(|z| z < 0);
-        (world.sky_zone(v).to_owned(), buried)
+        let map = world.zone_map(sky)?;
+        let funnels = v
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let def = fleet.data.part_def(p);
+                if p.hp == 0 || !def.has_flag("FUNNEL") {
+                    return None;
+                }
+                let at = v.position(p.offset)?;
+                map.outdoors(at).then_some((i, p.offset, def.size_ml))
+            })
+            .collect::<Vec<_>>();
+        Some((buried, funnels))
     }) else {
         return;
     };
-    let Some(mut fleet) = world.fleet.take() else {
+    let weight = world
+        .map
+        .catalog()
+        .item_definition("water")
+        .map(|d| d.weight_for(1));
+    let (false, Some(weight), false) = (funnels.is_empty(), weight, buried) else {
         return;
     };
-    let v = &mut fleet.state.vehicles[id as usize - 1];
-    let data = &fleet.data;
-    let items = world.map.catalog();
-    let funnels = v
-        .parts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| {
-            let def = data.part_def(p);
-            if p.hp == 0 || !def.has_flag("FUNNEL") {
-                return None;
-            }
-            let at = v.position(p.offset)?;
-            world
-                .zone_map(&sky)?
-                .outdoors(at)
-                .then_some((i, p.offset, def.size_ml))
-        })
-        .collect::<Vec<_>>();
-    let weight = items.item_definition("water").map(|d| d.weight_for(1));
-    if let (false, Some(weight), false) = (funnels.is_empty(), weight, buried) {
-        for minute in minutes {
-            // The weather of the minute that has just ended.
-            let Some(w) = weather_at(world, (minute - 1) * 60) else {
-                break;
-            };
-            let rate = rain_rate(w.rain, w.acidic, w.precipitation);
-            if rate == 0 {
-                continue;
-            }
-            for &(funnel, offset, size) in &funnels {
-                let Some((tank, capacity)) = rain_tank(v, data, items, offset) else {
+    let cost_per_charge_j = purify_cost_per_charge_j(world.map.catalog());
+    for minute in minutes {
+        // The weather of the minute that has just ended.
+        let Some(w) = weather_at(world, (minute - 1) * 60) else {
+            break;
+        };
+        let rate = rain_rate(w.rain, w.acidic, w.precipitation);
+        if rate == 0 {
+            continue;
+        }
+        for &(funnel, offset, size) in &funnels {
+            let step = {
+                let Some(fleet) = world.fleet.as_ref() else {
+                    return;
+                };
+                let v = &fleet.state.vehicles[id as usize - 1];
+                let items = world.map.catalog();
+                let Some((tank, capacity)) = rain_tank(v, &fleet.data, items, offset) else {
                     continue;
                 };
                 let held = u64::from(v.parts[funnel].systems.generator.rain)
                     + rain_per_minute(size, weight, rate);
-                v.parts[funnel].systems.generator.rain = (held % MICRO) as u32;
+                let rem = (held % MICRO) as u32;
                 let charges = u32::try_from(held / MICRO).unwrap_or(u32::MAX);
-                if charges > 0 {
-                    let tank = &mut v.parts[tank];
-                    tank.fuel = Some("water".into());
-                    tank.charges = tank.charges.saturating_add(charges).min(capacity);
-                    // BN replaces the stack with fresh rain without poison.
-                    tank.liquid = None;
-                }
+                let part = &v.parts[tank];
+                let raw_total = part.charges.saturating_add(charges).min(capacity);
+                let def = fleet.data.part_def(part);
+                let clean_cap = if purifier_wave {
+                    tank_capacity(items, def, "water_clean")
+                } else {
+                    0
+                };
+                let clean_total = part.charges.saturating_add(charges).min(clean_cap);
+                let added_clean = clean_total.saturating_sub(part.charges);
+                let already_clean =
+                    part.charges == 0 || part.fuel.as_deref() == Some("water_clean");
+                let purifier = purifier_wave
+                    && added_clean > 0
+                    && def.accepts_liquid("water_clean")
+                    && has_purifier(v, &fleet.data, offset);
+                let cost_j = if purifier {
+                    let qty = if already_clean {
+                        added_clean
+                    } else {
+                        clean_total
+                    };
+                    u64::from(qty).saturating_mul(cost_per_charge_j)
+                } else {
+                    0
+                };
+                (tank, rem, charges, raw_total, clean_total, purifier, cost_j)
+            };
+            let (tank, rem, charges, raw_total, clean_total, purifier, cost_j) = step;
+            world.vehicle_mut(id).parts[funnel].systems.generator.rain = rem;
+            if charges == 0 {
+                continue;
             }
+            let purified = purifier && (cost_j == 0 || draw_purifier_power(world, id, cost_j));
+            let tank_part = &mut world.vehicle_mut(id).parts[tank];
+            if purified {
+                tank_part.fuel = Some("water_clean".into());
+                tank_part.charges = clean_total;
+            } else {
+                tank_part.fuel = Some("water".into());
+                tank_part.charges = raw_total;
+            }
+            // BN replaces the stack with fresh rain without poison.
+            tank_part.liquid = None;
         }
     }
-    world.fleet = Some(fleet);
 }
 
 fn check(case: &Case<'_, '_>) -> Result<()> {
@@ -704,5 +798,162 @@ mod tests {
         assert_eq!(rain_rate(true, false, 4), 8);
         assert_eq!(rain_rate(true, true, 4), 0);
         assert_eq!(rain_rate(false, false, 4), 0);
+    }
+
+    /// What: a rain funnel with a working `WATER_PURIFIER` part (`water_purifier`
+    /// or `craft_rig`) on the same mount purifies collected rain into
+    /// `water_clean` and spends `1 kJ` per purified charge, while missing,
+    /// broken, low-battery, and pre-fix wave cases keep raw `water` with `0 J`
+    /// spent. Why: #598 left `rain_tank()`/`pass()` ignoring `WATER_PURIFIER`
+    /// parts and downgrading `water_clean` tanks. How: simulate 1 hour of
+    /// non-acidic rain using real `data/json` parts across all variants.
+    #[test]
+    fn funnel_purifier_keeps_clean_water_and_handles_missing_or_low_power() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load_for_mission(&root).unwrap();
+        let cars = data.vehicle_catalog().unwrap();
+        let calendar = Calendar::new(15, 12, 30).unwrap();
+        let seed = (0..500u64)
+            .find(|&s| {
+                (0..60u64).any(|m| {
+                    let w = data.weather_at(calendar, s, m * 60 * u64::from(MOVES_PER_TURN));
+                    rain_rate(w.rain, w.acidic, w.precipitation) >= 4
+                })
+            })
+            .expect("rainy spring seed");
+        let run =
+            |wave: Wave, purifier: Option<(&str, u16)>, fuel: &str, charges: u32, bat: u64| {
+                let map = serde_json::from_value::<MapSpec>(
+                    json!({"rows": vec![".".repeat(16); 16], "fill_ter": "t_pavement"}),
+                )
+                .unwrap()
+                .build(&data)
+                .unwrap();
+                let mut w = World::new(map, Point { x: 2, y: 2 }).unwrap();
+                w.enable_wave(wave).unwrap();
+                w.set_survivor(Survivor::new(&data)).unwrap();
+                w.enable_needs().unwrap();
+                w.enable_environment(calendar, seed).unwrap();
+                w.enable_vehicles(cars, calendar).unwrap();
+                w.enable_vehicle_cables().unwrap();
+                let id = w
+                    .spawn_vehicle("car", Point { x: 8, y: 8 }, Direction::East, 0)
+                    .unwrap();
+                let v = w.vehicle_mut(id);
+                let proto = v.parts[0].clone();
+                let mk = |name: &str, hp: u16| {
+                    let mut p = proto.clone();
+                    p.part = name.into();
+                    p.offset = [0, 0];
+                    p.hp = hp;
+                    p.fuel = None;
+                    p.charges = 0;
+                    p.liquid = None;
+                    p.systems = Default::default();
+                    p
+                };
+                v.parts = vec![
+                    mk("frame_vertical", 100),
+                    mk("storage_battery", 100),
+                    mk("tank_small", 100),
+                    mk("funnel", 100),
+                ];
+                if let Some((name, hp)) = purifier {
+                    v.parts.push(mk(name, hp));
+                }
+                if charges > 0 {
+                    v.parts[2].fuel = Some(fuel.into());
+                    v.parts[2].charges = charges;
+                }
+                v.battery_j = bat;
+                v.sync_part_ids(cars);
+                w.elapsed_moves = 3600 * u64::from(MOVES_PER_TURN);
+                pass(&mut w, id, 0);
+                let v = w.vehicle(id).unwrap();
+                let tank = &v.parts[2];
+                (v.battery_j, tank.fuel.clone(), tank.charges)
+            };
+
+        let (bat, fuel, total) = run(
+            Wave::CURRENT,
+            Some(("water_purifier", 100)),
+            "water_clean",
+            10,
+            5_000_000,
+        );
+        let added = total - 10;
+        assert!(added > 0, "expected rain to collect");
+        assert_eq!(fuel.as_deref(), Some("water_clean"));
+        assert_eq!(bat, 5_000_000 - u64::from(added) * 1000);
+
+        let (bat, fuel, empty_total) = run(
+            Wave::CURRENT,
+            Some(("water_purifier", 100)),
+            "",
+            0,
+            5_000_000,
+        );
+        assert_eq!(empty_total, added);
+        assert_eq!(fuel.as_deref(), Some("water_clean"));
+        assert_eq!(bat, 5_000_000 - u64::from(added) * 1000);
+
+        let (bat, fuel, rig_total) = run(
+            Wave::CURRENT,
+            Some(("craft_rig", 80)),
+            "water_clean",
+            10,
+            5_000_000,
+        );
+        assert_eq!(rig_total, total);
+        assert_eq!(fuel.as_deref(), Some("water_clean"));
+        assert_eq!(bat, 5_000_000 - u64::from(added) * 1000);
+
+        // Raw water tank is purified together with the first arriving drop.
+        let (bat, fuel, raw_total) = run(
+            Wave::CURRENT,
+            Some(("water_purifier", 100)),
+            "water",
+            10,
+            5_000_000,
+        );
+        assert_eq!(raw_total, total);
+        assert_eq!(fuel.as_deref(), Some("water_clean"));
+        assert_eq!(bat, 5_000_000 - u64::from(total) * 1000);
+
+        // Missing, broken, low-battery, and pre-fix waves keep raw water.
+        assert_eq!(
+            run(Wave::CURRENT, None, "water_clean", 10, 5_000_000),
+            (5_000_000, Some("water".into()), total)
+        );
+        assert_eq!(
+            run(
+                Wave::CURRENT,
+                Some(("water_purifier", 0)),
+                "water_clean",
+                10,
+                5_000_000
+            ),
+            (5_000_000, Some("water".into()), total)
+        );
+        assert_eq!(
+            run(
+                Wave::CURRENT,
+                Some(("water_purifier", 100)),
+                "water_clean",
+                10,
+                500
+            ),
+            (500, Some("water".into()), total)
+        );
+        assert_eq!(
+            run(
+                Wave::of_release("0.284.0").unwrap(),
+                Some(("water_purifier", 100)),
+                "water_clean",
+                10,
+                5_000_000
+            ),
+            (5_000_000, Some("water".into()), total)
+        );
     }
 }
