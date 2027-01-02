@@ -323,6 +323,18 @@ fn player_url(room: &str, save_id: &str) -> String {
     format!("/play?room={room}&role=player&save_id={save_id}")
 }
 
+fn room_status_error(
+    stream: &mut TcpStream,
+    method: &str,
+    status: u16,
+    reason: &str,
+    message: &str,
+    lang: &str,
+) {
+    let body = serde_json::json!({ "ok": false, "error": message, "lang": lang }).to_string();
+    let _ = http::serve_json_status(stream, method, status, reason, &body, &[]);
+}
+
 struct RoomPlayer<'a> {
     save_id: &'a str,
     token: String,
@@ -977,12 +989,13 @@ fn handle_request(
         path if path.starts_with("/api/rooms/") && path.ends_with("/status") => {
             let inner = &path["/api/rooms/".len()..path.len() - "/status".len()];
             if !is_valid_room_id(inner) {
-                json_error(
+                room_status_error(
                     &mut stream,
                     &req.method,
                     404,
                     "Not Found",
                     "Room not found.",
+                    ctx.default_locale_id,
                 );
                 return;
             }
@@ -998,16 +1011,24 @@ fn handle_request(
             let player = match room_player(&req, inner, &auth) {
                 Ok(player) => player,
                 Err((code, reason)) => {
-                    return json_error(&mut stream, &req.method, code, reason, reason);
+                    return room_status_error(
+                        &mut stream,
+                        &req.method,
+                        code,
+                        reason,
+                        reason,
+                        ctx.default_locale_id,
+                    );
                 }
             };
             let Some(val) = lobby.room_status(inner, player.map(|p| p.save_id)) else {
-                json_error(
+                room_status_error(
                     &mut stream,
                     &req.method,
                     404,
                     "Not Found",
                     "Room not active.",
+                    ctx.default_locale_id,
                 );
                 return;
             };
@@ -1216,4 +1237,105 @@ fn run_lobby_socket(
         let _ = out_tx.try_send(Outbound::Close(1000, "closing"));
         drop(out_tx);
     });
+}
+
+#[cfg(test)]
+mod room_status_lang_tests {
+    use super::*;
+
+    /// What: `/api/rooms/<id>/status` error responses (`404`, `401`, `403`, `400`)
+    /// include the lobby server's configured `lang` (`en_US` or `ko_KR`).
+    /// Why: pre-welcome `/play` error screens in `app.js` otherwise lacked server
+    /// locale metadata and rendered in Korean on `--lobby --lang en` servers.
+    /// How: spin up `serve_lobby_on` for English and Korean locales and inspect
+    /// the JSON `lang` field across missing-room, unauthenticated, forbidden,
+    /// invalid-room, and bad-save-id requests.
+    #[test]
+    fn room_status_errors_include_configured_server_lang() {
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, maps) =
+            Catalog::load_with_start_maps(&data_dir).expect("load start maps for lobby test");
+        for (locale, expected_lang) in [
+            (Language::En.locale(), "en_US"),
+            (Language::Ko.locale(), "ko_KR"),
+        ] {
+            let dir = tests::temp_dir(&format!("room-status-lang-{expected_lang}"));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let server_shutdown = Arc::clone(&shutdown);
+            let server_dir = dir.clone();
+            let server_data_dir = data_dir.clone();
+            let data_ref = &data;
+            let maps_ref = &maps;
+            thread::scope(|scope| {
+                let _stop = ScopeShutdown(&shutdown);
+                scope.spawn(move || {
+                    serve_lobby_on(
+                        listener,
+                        data_ref,
+                        maps_ref,
+                        &server_data_dir,
+                        LobbyConfig {
+                            compatibility: None,
+                            plan: None,
+                            mods: None,
+                            mod_sets: 0,
+                            roots: StaticRoots::from_data_dir(&server_data_dir),
+                            allowed_hosts: AllowedHosts::default(),
+                            languages: Languages::new(&server_data_dir, None),
+                            locale: Some(locale),
+                            lobby_dir: server_dir,
+                            max_users: DEFAULT_MAX_USERS,
+                            motd: String::new(),
+                            secure_cookie: false,
+                        },
+                        server_shutdown,
+                        ServerTimeouts::default(),
+                        Duration::from_secs(60),
+                        500,
+                    )
+                    .unwrap();
+                });
+
+                let (reg_status, reg_headers, _) = tests::http_req(
+                    addr,
+                    "POST",
+                    "/api/lobby/register",
+                    None,
+                    Some(r#"{"username":"bob","password":"secret123"}"#),
+                );
+                assert_eq!(reg_status, 200);
+                let bob_cookie = tests::cookie_pair(&reg_headers);
+
+                for (path, cookie, expected_status) in [
+                    ("/api/rooms/ghostroom999/status?role=watch", None, 404),
+                    (
+                        "/api/rooms/alice/status?role=player&save_id=0000000000000001",
+                        None,
+                        401,
+                    ),
+                    (
+                        "/api/rooms/alice/status?role=player&save_id=0000000000000001",
+                        Some(bob_cookie.as_str()),
+                        403,
+                    ),
+                    ("/api/rooms/BAD!/status?role=watch", None, 404),
+                    ("/api/rooms/alice/status?role=player&save_id=bad", None, 400),
+                ] {
+                    let (status, _, body) = tests::http_req(addr, "GET", path, cookie, None);
+                    assert_eq!(status, expected_status, "{expected_lang} {path}");
+                    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(json["ok"], false, "{expected_lang} {path}: {body}");
+                    assert_eq!(
+                        json["lang"], expected_lang,
+                        "{expected_lang} {path}: {body}"
+                    );
+                }
+
+                shutdown.store(true, Ordering::Release);
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
