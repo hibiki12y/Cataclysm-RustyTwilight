@@ -1605,3 +1605,182 @@ impl Mission<'_> {
         }
     }
 }
+
+impl<'a> Mission<'a> {
+    /// Whether the stair square `p` on the active floor leads to an accessible
+    /// destination floor in at least one of its stair directions.
+    pub(crate) fn has_accessible_stair_with_probe(
+        &self,
+        p: Point,
+        probe: &mut Option<World<'a>>,
+    ) -> bool {
+        let Some(cell) = self.world.map().at(p) else {
+            return false;
+        };
+        [Vertical::Up, Vertical::Down]
+            .into_iter()
+            .any(|dir| dir.available(cell) && self.stair_leads_to_floor(p, dir, probe))
+    }
+
+    fn stair_leads_to_floor(&self, p: Point, dir: Vertical, probe: &mut Option<World<'a>>) -> bool {
+        let Some(c) = &self.campaign else {
+            return false;
+        };
+        if c.imported {
+            if c.rules < CampaignRules::NativeFloors {
+                return false;
+            }
+            if !self.world.active_explosives().is_empty() {
+                return self
+                    .world
+                    .level_coord()
+                    .and_then(|at| at.neighbor(dir))
+                    .is_some();
+            }
+            let usable = |w: &World<'a>| {
+                w.can_travel_native(dir)
+                    || w.can_draw_native_floor(dir)
+                    || w.native_stair_push(dir).is_some()
+                    || w.native_one_way_stair(dir).is_some()
+            };
+            if p == self.world.player()
+                && self.world.hp() > 0
+                && self.world.boarded_vehicle().is_none()
+            {
+                return usable(&self.world);
+            }
+            return self
+                .prepare_stair_probe(p, false, probe)
+                .is_some_and(usable);
+        }
+        if !self.levels_enabled() {
+            return false;
+        }
+        let keep_community = self
+            .world
+            .level_coord()
+            .and_then(|at| c.building_at(at.region))
+            .is_some_and(|b| b.id == "hub_01");
+        let opposite = match dir {
+            Vertical::Up => Vertical::Down,
+            Vertical::Down => Vertical::Up,
+        };
+        let could_be_joined = self
+            .world
+            .level_coord()
+            .and_then(|at| at.neighbor(dir))
+            .is_some_and(|to| {
+                self.world
+                    .zone_map(&to.zone_id())
+                    .and_then(|m| m.at(p))
+                    .is_some_and(|cell| opposite.available(cell))
+            });
+        if could_be_joined {
+            let joined = if p == self.world.player() {
+                self.world.joined_stairs(dir).is_some()
+            } else {
+                self.prepare_stair_probe(p, keep_community, probe)
+                    .is_some_and(|w| w.joined_stairs(dir).is_some())
+            };
+            if joined {
+                return true;
+            }
+        }
+        if let Some(s) = c.stairs() {
+            let zone = self.world.active_zone();
+            let matches_vertical = match (zone, dir) {
+                ("valley", Vertical::Down) => !s.ascent_only && p == s.down,
+                (SiteStairs::ZONE, Vertical::Up) => p == s.up,
+                _ => false,
+            };
+            let matches_lab = s.is_lab()
+                && s.lower == s.surface
+                && self.world.layered_floors_enabled()
+                && matches!(
+                    (SiteStairs::lab_depth(zone), dir),
+                    (Some(1), Vertical::Down)
+                        | (Some(2), Vertical::Up | Vertical::Down)
+                        | (Some(3), Vertical::Up)
+                )
+                && self
+                    .world
+                    .map()
+                    .lab_landings()
+                    .is_some_and(|(up, down)| match dir {
+                        Vertical::Up => up == Some(p),
+                        Vertical::Down => down == Some(p),
+                    });
+            if matches_vertical || matches_lab {
+                return true;
+            }
+        }
+        let Some(at) = self.world.level_coord() else {
+            return false;
+        };
+        if let Some(building) = c.building_at(at.region) {
+            let Some(to) = at.neighbor(dir) else {
+                return false;
+            };
+            if building.sections(to.z).is_none() {
+                return false;
+            }
+            if !self.world.active_explosives().is_empty() {
+                return true;
+            }
+            if p == self.world.player()
+                && self.world.hp() > 0
+                && self.world.boarded_vehicle().is_none()
+            {
+                return building.can_travel(&self.world, dir);
+            }
+            return self
+                .prepare_stair_probe(p, keep_community, probe)
+                .is_some_and(|w| building.can_travel(w, dir));
+        }
+        if at == LevelCoord::surface(RegionCoord::VALLEY) {
+            return self
+                .valley
+                .as_ref()
+                .and_then(|v| v.region.vertical_access(dir))
+                == Some(p);
+        }
+        at.neighbor(dir)
+            .is_some_and(|to| to.z == 0 || self.floor_name(to).is_some())
+    }
+
+    fn prepare_stair_probe<'b>(
+        &self,
+        p: Point,
+        keep_community: bool,
+        probe: &'b mut Option<World<'a>>,
+    ) -> Option<&'b World<'a>> {
+        let world = probe.get_or_insert_with(|| {
+            let mut copy = if keep_community {
+                self.world.clone()
+            } else {
+                self.world.navigation_copy()
+            };
+            copy.unlock_debug_menu();
+            if copy.hp() == 0 {
+                let _ = copy.debug_full_heal();
+            }
+            if keep_community {
+                let _ = copy.debug_clear_area_monsters();
+            }
+            copy
+        });
+        if world.boarded_vehicle().is_some() && world.player() == p {
+            let (width, height) = (world.map().width(), world.map().height());
+            'detach: for y in 0..height {
+                for x in 0..width {
+                    let q = Point { x, y };
+                    if q != p && world.debug_teleport_local(q).is_ok() {
+                        break 'detach;
+                    }
+                }
+            }
+        }
+        world.debug_teleport_local(p).ok()?;
+        Some(world)
+    }
+}
