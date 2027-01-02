@@ -11,10 +11,12 @@ pub struct QuickDraw {
     pub rounds: u16,
 }
 
-/// A holster releases its top gun. A strap releases the worn gun itself.
+/// A holster releases its top gun, a worn gun fires directly, and a strap
+/// releases the worn gun into the hands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FireChoice {
     Draw(QuickDraw),
+    Fire { gun: u64, rounds: u16 },
     Wield { gun: u64, rounds: u16 },
 }
 
@@ -59,6 +61,12 @@ impl World<'_> {
             let data = self.map.catalog();
             let kind = self.instance(id)?.kind;
             data.gun_stats(kind)?;
+            if self.worn_gun_id() == Some(id) {
+                return Some(FireChoice::Fire {
+                    gun: id,
+                    rounds: self.rounds_in_gun(id),
+                });
+            }
             self.gun_mods(id)
                 .map(|(_, k)| k)
                 .chain(data.integral_mods(kind))
