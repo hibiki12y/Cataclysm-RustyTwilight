@@ -274,6 +274,12 @@ impl Session<'_> {
         };
         if matches!(after, After::Trade(_)) {
             menu.input = CommunityInput::Buy;
+            if world.talking_to() == Some(id) && super::deals(world) {
+                menu.deal = Some(super::Draft {
+                    return_talk: true,
+                    ..super::Draft::default()
+                });
+            }
         } else {
             // An unfinished lesson is resumed from the first mission, and a
             // save refuses any other one.

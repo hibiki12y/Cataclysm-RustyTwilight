@@ -699,3 +699,190 @@ fn shelter_trade_category_respects_each_filter() {
     assert_eq!(game.community.trade_filter(), "jerky");
     assert_eq!(reload(&game).community.draft(), game.community.draft());
 }
+
+/// Open the `talk` panel with `npc` and pick a sequence of responses by suffix.
+fn talk_pick(game: &mut Session<'static>, npc: u32, replies: &[&str]) {
+    game.open_panel("talk").unwrap();
+    game.pick("talk", npc.into(), '.').unwrap();
+    for suffix in replies {
+        let row = crate::view::panels::current(game, Language::En)
+            .unwrap()
+            .rows
+            .into_iter()
+            .find(|r| r.cells[0].ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing reply ending with {suffix:?}"))
+            .id;
+        game.pick("talk", row, '.').unwrap();
+    }
+}
+
+/// Opening trade from NPC dialogue whose topic stays open (`TALK_CITY_COP`
+/// `"Let's trade items."` and nested `TALK_NC_SURVIVOR_CHEF_INTRO` `TALK_NONE`
+/// popping back to `TALK_NC_SURVIVOR_CHEF`) must return to the `talk` panel on
+/// `Esc` (after closing nested info/filter prompts and across side switches,
+/// cleared bids, and checkpoint reload). Direct survivor-menu trade (`" -> b`)
+/// and root `TALK_SHELTER` (`TALK_NONE` emptying the topic stack, matching BN
+/// `src/npctalk.cpp:1271-1280`) must still exit straight to `Mode::Move`.
+/// Reproduces #691.
+#[test]
+fn trade_from_dialogue_returns_to_talk_on_esc_and_keeps_direct_exit() {
+    {
+        let (mut game, cop, _) = beside("survivor_cop");
+        talk_pick(&mut game, cop, &["Let's trade items."]);
+        assert_eq!(game.mode, Mode::Community);
+        assert_eq!(game.community.input, CommunityInput::Buy);
+        assert_eq!(game.mission.world.talking_to(), Some(cop));
+        let before = game.mission.world.elapsed_moves();
+        let record = game.commands().to_owned();
+        let mut table = Table::new(&game);
+
+        // Nested prompts still consume their own Esc before leaving trade.
+        table.press(Input::Char('e'), &mut game);
+        assert!(game.community.trade_info.is_some());
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Community);
+        assert!(game.community.trade_info.is_none());
+
+        table.press(Input::Char('/'), &mut game);
+        assert_eq!(game.community.trade_query(), Some(""));
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Community);
+        assert!(game.community.trade_query().is_none());
+
+        // Switching sides, toggling bids back to empty, and reloading preserve return-to-talk.
+        table.press(Input::Char(']'), &mut game);
+        assert_eq!(game.community.input, CommunityInput::Sell);
+        table.press(Input::Right, &mut game);
+        table.press(Input::Left, &mut game);
+        let mut game = reload(&game);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Panel);
+        assert_eq!(game.panel().map(|p| p.id.as_str()), Some("talk"));
+        assert_eq!(game.mission.world.talking_to(), Some(cop));
+        assert_eq!(
+            game.mission.world.conversation(cop).unwrap().topic,
+            "TALK_CITY_COP"
+        );
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert_eq!(game.commands(), record);
+
+        // Second Esc leaves talk cleanly to Mode::Move without ending the talk in world state.
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.mission.world.talking_to(), Some(cop));
+
+        // Direct survivor-menu trade (`"` then `]`...`b`) must exit straight to Mode::Move on Esc,
+        // even while the earlier conversation with `cop` remains open in world state.
+        let partner = CommunityMenu::neighbors(&game.mission.world)
+            .position(|n| n.id == cop)
+            .unwrap();
+        table.type_keys(&format!("\"{}b", "]".repeat(partner)), &mut game);
+        assert_eq!(game.mode, Mode::Community);
+        assert_eq!(game.community.input, CommunityInput::Buy);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+    }
+
+    // Nested `TALK_NONE` (`TALK_NC_SURVIVOR_CHEF_INTRO` -> `TALK_NC_SURVIVOR_CHEF`)
+    // keeps the parent topic open and returns to `talk` on Esc.
+    {
+        let (mut game, chef, _) = beside("survivor_chef");
+        talk_pick(
+            &mut game,
+            chef,
+            &["What are you doing here?", "Let's trade items."],
+        );
+        assert_eq!(game.mode, Mode::Community);
+        assert_eq!(game.mission.world.talking_to(), Some(chef));
+        let mut table = Table::new(&game);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Panel);
+        assert_eq!(game.panel().map(|p| p.id.as_str()), Some("talk"));
+        assert_eq!(
+            game.mission.world.conversation(chef).unwrap().topic,
+            "TALK_NC_SURVIVOR_CHEF"
+        );
+    }
+
+    // Root `TALK_SHELTER` `"Let's trade items."` (`topic: "TALK_NONE"` at stack depth 1)
+    // empties the stack per BN `src/npctalk.cpp:1271-1280` and exits to Mode::Move on Esc.
+    // A forged `return_talk` checkpoint without an active conversation is rejected.
+    {
+        let (mut game, mut table) = shelter_trade(shelter());
+        assert_eq!(game.mission.world.talking_to(), None);
+        let mut forged = game.community.clone();
+        forged.deal = Some(Draft {
+            return_talk: true,
+            ..Draft::default()
+        });
+        assert!(!forged.valid(&game.mission, game.mode));
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+    }
+}
+
+/// Confirming a trade opened from NPC dialogue (`NPC_homeless_survivor`
+/// `TALK_NPC_HOMELESS_SURVIVOR_INTRO` `"Care to trade?"`) must return to the
+/// active `talk` panel, and exiting that panel matches replay. Opening trade
+/// via non-scenario campaign dialogue (`evac_merchant` `"Let's trade then."`)
+/// also returns to `talk` on `Esc` after checkpoint reload. Reproduces #691.
+#[test]
+fn trade_from_dialogue_returns_to_talk_on_completion_and_in_campaign() {
+    {
+        let (mut game, trader, sword) = at_trader();
+        talk_pick(&mut game, trader, &["Nice to meet you.", "Care to trade?"]);
+        assert_eq!(game.mode, Mode::Community);
+        assert_eq!(game.community.input, CommunityInput::Buy);
+        assert_eq!(game.mission.world.talking_to(), Some(trader));
+        let mut table = Table::new(&game);
+        trade_click(&mut game, &mut table, "/stock/jerky");
+        table.press(Input::Char('1'), &mut game);
+        trade_click(&mut game, &mut table, &format!("/item/{sword}"));
+        table.press(Input::Char('='), &mut game);
+        let mut game = reload(&game);
+        table.press(Input::Enter, &mut game);
+        if game.community.draft().warned {
+            table.press(Input::Enter, &mut game);
+        }
+        assert_eq!(game.mode, Mode::Panel);
+        assert_eq!(game.panel().map(|p| p.id.as_str()), Some("talk"));
+        assert_eq!(game.mission.world.talking_to(), Some(trader));
+        assert_eq!(
+            game.mission.world.conversation(trader).unwrap().topic,
+            "TALK_NPC_HOMELESS_SURVIVOR_INTRO"
+        );
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        let (mut replay, _, _) = at_trader();
+        replay.replay(game.commands()).unwrap();
+        assert_same(&game, &replay, "dialogue trade completion replay");
+    }
+
+    // Non-scenario campaign dialogue (`evac_merchant`: "Let's trade then.").
+    {
+        let (data, maps) = crate::client::tests::checkout();
+        let start = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(77),
+            quest_giver: Some("evac_merchant"),
+            survivor: Some(crt_core::Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut camp = Session::new(start.build(data, Some(maps)).unwrap());
+        let merchant = CommunityMenu::neighbors(&camp.mission.world)
+            .next()
+            .unwrap()
+            .id;
+        talk_pick(&mut camp, merchant, &["Let's trade then."]);
+        assert_eq!(camp.mode, Mode::Community);
+        assert_eq!(camp.community.input, CommunityInput::Buy);
+        assert_eq!(camp.mission.world.talking_to(), Some(merchant));
+        let mut camp = reload(&camp);
+        let mut camp_table = Table::new(&camp);
+        camp_table.press(Input::Esc, &mut camp);
+        assert_eq!(camp.mode, Mode::Panel);
+        assert_eq!(camp.panel().map(|p| p.id.as_str()), Some("talk"));
+        assert_eq!(camp.mission.world.talking_to(), Some(merchant));
+    }
+}

@@ -39,6 +39,9 @@ pub(crate) struct Draft {
     /// The resident said that it will not owe all of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub warned: bool,
+    /// Opened from an active `talk` panel; return there when trade closes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub return_talk: bool,
 }
 
 impl Draft {
@@ -190,6 +193,19 @@ impl CommunityMenu {
         }
     }
 
+    /// Whether leaving or completing this trade should reopen the active `talk` panel.
+    pub(crate) fn returns_to_talk(&self, world: &World) -> bool {
+        self.drafting(world)
+            && !self.confirm
+            && self.accost.is_none()
+            && self.trade_query().is_none()
+            && self.trade_info.is_none()
+            && self.deal.as_ref().is_some_and(|draft| draft.return_talk)
+            && self
+                .selected(world)
+                .is_some_and(|npc| world.talking_to() == Some(npc.id))
+    }
+
     pub(crate) fn draft(&self) -> Draft {
         self.deal.clone().unwrap_or_default()
     }
@@ -284,6 +300,8 @@ impl CommunityMenu {
                     self.quote(world, npc).and_then(|q| q.refusal),
                     Some(Refusal::Surplus(_))
                 ))
+            && (!draft.return_talk
+                || (draft.lesson.is_none() && world.talking_to() == Some(npc.id)))
     }
 
     /// The keys that replay the confirmed deal, however it was chosen.
@@ -445,12 +463,26 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Whether `Esc` from this trade screen should return to the active `talk` panel.
+    pub(crate) fn trade_returns_to_talk(&self) -> bool {
+        self.mode == crate::controls::Mode::Community
+            && self.community.returns_to_talk(&self.mission.world)
+    }
+
     /// A key in one of the two lists of a draft. None for a key that leaves
     /// the trade, which drops the draft.
     pub(super) fn draft_key(&mut self, key: char) -> Option<Result<()>> {
         let world = &self.mission.world;
         if !self.community.drafting(world) {
             return None;
+        }
+        if key == '\u{1b}' && self.community.returns_to_talk(world) {
+            let id = self.community.selected(world).map(|npc| npc.id);
+            self.cancel();
+            if id.is_some() && self.mission.world.talking_to() == id {
+                let _ = self.open_panel(super::TALK.id);
+            }
+            return Some(Ok(()));
         }
         if self.mission.scenario_world() && matches!(key, '/' | '!' | '<' | '>' | 'e' | '=' | ';') {
             return Some(self.edit_draft(key));
@@ -562,6 +594,7 @@ impl Session<'_> {
                         return Ok(());
                     }
                 }
+                let return_talk = self.community.returns_to_talk(world).then_some(npc.id);
                 let look = Look::new(world);
                 match self.mission.trade_draft(&mut self.community) {
                     Err(error) => {
@@ -576,6 +609,13 @@ impl Session<'_> {
                         self.commands.push_str(&keys);
                         self.commit_commands();
                         self.follow_work(look, Default::default());
+                        if let Some(id) = return_talk {
+                            if self.mode == crate::controls::Mode::Move
+                                && self.mission.world.talking_to() == Some(id)
+                            {
+                                let _ = self.open_panel(super::TALK.id);
+                            }
+                        }
                     }
                 }
             }
