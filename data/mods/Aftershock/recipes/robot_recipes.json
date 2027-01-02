@@ -79,5 +79,253 @@
       [ [ "afs_material_1", 6 ] ],
       [ [ "robot_controls", 1 ] ]
     ]
+  },
+  {
+    "result": "bot_light_hack",
+    "type": "recipe",
+    "id_suffix": "from_parts",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "mechanics", 2 ], [ "computer", 2 ] ],
+    "difficulty": 3,
+    "time": "25 m",
+    "book_learn": [ [ "textbook_robots", 3 ], [ "recipe_lab_elec", 3 ] ],
+    "using": [ [ "soldering_standard", 10 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 } ],
+    "components": [
+      [ [ "broken_manhack", 1 ] ],
+      [ [ "afs_optics_1", 2 ] ],
+      [ [ "afs_circuitry_1", 2 ] ],
+      [ [ "afs_energy_storage_1", 1 ] ],
+      [ [ "afs_material_1", 2 ] ]
+    ]
+  },
+  {
+    "result": "bot_light_hack",
+    "type": "recipe",
+    "id_suffix": "repair",
+    "copy-from": "bot_light_hack_from_parts",
+    "time": "15 m",
+    "components": [
+      [ [ "broken_light_hack", 1 ] ],
+      [ [ "afs_optics_1", 1 ] ],
+      [ [ "afs_circuitry_1", 1 ] ],
+      [ [ "afs_energy_storage_1", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_eyebot_heater",
+    "type": "recipe",
+    "id_suffix": "from_parts",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "mechanics", 3 ], [ "computer", 3 ] ],
+    "difficulty": 4,
+    "time": "35 m",
+    "book_learn": [ [ "textbook_robots", 4 ], [ "recipe_lab_elec", 4 ] ],
+    "using": [ [ "soldering_standard", 15 ] ],
+    "qualities": [ { "id": "SCREW", "level": 1 }, { "id": "WRENCH", "level": 1 } ],
+    "components": [
+      [ [ "broken_eyebot", 1 ] ],
+      [ [ "element", 2 ], [ "hotplate", 1 ] ],
+      [ [ "afs_circuitry_2", 1 ] ],
+      [ [ "afs_energy_storage_2", 2 ] ],
+      [ [ "afs_material_1", 3 ] ],
+      [ [ "afs_magnet_1", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_eyebot_heater",
+    "type": "recipe",
+    "id_suffix": "repair",
+    "copy-from": "bot_eyebot_heater_from_parts",
+    "time": "20 m",
+    "components": [
+      [ [ "broken_eyebot_heater", 1 ] ],
+      [ [ "afs_circuitry_1", 2 ] ],
+      [ [ "afs_energy_storage_2", 1 ] ],
+      [ [ "afs_material_1", 2 ] ]
+    ]
+  },
+  {
+    "result": "bot_skitterbot_rat",
+    "type": "recipe",
+    "id_suffix": "from_parts",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "mechanics", 4 ], [ "computer", 4 ] ],
+    "difficulty": 5,
+    "time": "45 m",
+    "book_learn": [ [ "textbook_robots", 5 ], [ "recipe_lab_elec", 5 ] ],
+    "tools": [ [ [ "electrohack", 15 ] ] ],
+    "using": [ [ "soldering_standard", 15 ], [ "welding_standard", 5 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 }, { "id": "WRENCH", "level": 1 } ],
+    "components": [
+      [ [ "broken_skitterbot", 1 ] ],
+      [ [ "tazer", 1 ] ],
+      [ [ "afs_circuitry_2", 2 ] ],
+      [ [ "afs_energy_storage_2", 1 ] ],
+      [ [ "afs_material_2", 2 ] ],
+      [ [ "afs_magnet_1", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_skitterbot_rat",
+    "type": "recipe",
+    "id_suffix": "repair",
+    "copy-from": "bot_skitterbot_rat_from_parts",
+    "time": "25 m",
+    "components": [
+      [ [ "broken_skitterbot_rat", 1 ] ],
+      [ [ "afs_circuitry_1", 2 ] ],
+      [ [ "afs_material_1", 2 ] ],
+      [ [ "afs_energy_storage_1", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_skitterbot_grab",
+    "type": "recipe",
+    "id_suffix": "from_parts",
+    "copy-from": "bot_skitterbot_rat_from_parts",
+    "difficulty": 6,
+    "book_learn": [ [ "textbook_robots", 6 ], [ "recipe_lab_elec", 6 ] ],
+    "components": [
+      [ [ "broken_skitterbot", 1 ] ],
+      [ [ "afs_circuitry_3", 1 ] ],
+      [ [ "afs_energy_storage_3", 1 ] ],
+      [ [ "afs_material_2", 3 ] ],
+      [ [ "afs_magnet_2", 2 ] ]
+    ]
+  },
+  {
+    "result": "bot_skitterbot_grab",
+    "type": "recipe",
+    "id_suffix": "repair",
+    "copy-from": "bot_skitterbot_grab_from_parts",
+    "time": "25 m",
+    "components": [
+      [ [ "broken_skitterbot_grab", 1 ] ],
+      [ [ "afs_circuitry_2", 1 ] ],
+      [ [ "afs_material_2", 2 ] ],
+      [ [ "afs_energy_storage_2", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_skitterbot_hunter",
+    "type": "recipe",
+    "id_suffix": "from_parts",
+    "copy-from": "bot_skitterbot_rat_from_parts",
+    "difficulty": 6,
+    "book_learn": [ [ "textbook_robots", 6 ], [ "recipe_lab_elec", 6 ] ],
+    "components": [
+      [ [ "broken_skitterbot", 1 ] ],
+      [ [ "rm103a_pistol", 1 ] ],
+      [ [ "afs_circuitry_3", 1 ] ],
+      [ [ "afs_energy_storage_3", 1 ] ],
+      [ [ "afs_material_2", 3 ] ],
+      [ [ "afs_optics_2", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_skitterbot_hunter",
+    "type": "recipe",
+    "id_suffix": "repair",
+    "copy-from": "bot_skitterbot_hunter_from_parts",
+    "time": "25 m",
+    "components": [
+      [ [ "broken_skitterbot_hunter", 1 ] ],
+      [ [ "afs_circuitry_2", 1 ] ],
+      [ [ "afs_material_2", 2 ] ],
+      [ [ "afs_optics_2", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_bloodhound_drone",
+    "type": "recipe",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "mechanics", 4 ], [ "computer", 4 ] ],
+    "difficulty": 5,
+    "time": "40 m",
+    "book_learn": [ [ "textbook_robots", 5 ], [ "recipe_lab_elec", 5 ] ],
+    "using": [ [ "soldering_standard", 15 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 } ],
+    "components": [
+      [ [ "broken_bloodhound_drone", 1 ] ],
+      [ [ "afs_optics_2", 2 ] ],
+      [ [ "afs_circuitry_2", 2 ] ],
+      [ [ "afs_energy_storage_2", 1 ] ],
+      [ [ "afs_material_2", 2 ] ]
+    ]
+  },
+  {
+    "result": "bot_wraitheon_kaburaya",
+    "type": "recipe",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "mechanics", 3 ], [ "computer", 3 ] ],
+    "difficulty": 5,
+    "time": "30 m",
+    "book_learn": [ [ "textbook_robots", 5 ], [ "recipe_lab_elec", 5 ] ],
+    "using": [ [ "soldering_standard", 15 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 } ],
+    "components": [
+      [ [ "afs_kaburaya_bomb", 1 ] ],
+      [ [ "afs_circuitry_2", 1 ] ],
+      [ [ "afs_energy_storage_1", 2 ] ],
+      [ [ "afs_material_1", 3 ] ],
+      [ [ "afs_magnet_1", 1 ] ],
+      [ [ "afs_optics_1", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_migoturret",
+    "type": "recipe",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "firstaid", 6 ], [ "computer", 5 ] ],
+    "difficulty": 8,
+    "time": "2 h",
+    "book_learn": [ [ "cyrus'_notes", 7 ], [ "millyficents_diary", 7 ] ],
+    "using": [ [ "soldering_standard", 20 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 }, { "id": "CUT_FINE", "level": 2 }, { "id": "BIONIC_ASSEMBLY", "level": 1 } ],
+    "components": [
+      [ [ "bioweapon_chassis", 1 ] ],
+      [ [ "sensory_cluster", 1 ] ],
+      [ [ "living_brain_jar", 1 ] ],
+      [ [ "humming_heart", 1 ] ],
+      [ [ "vibrating_blaster", 1 ] ],
+      [ [ "afs_biomaterial_4", 2 ] ],
+      [ [ "afs_neural_io_4", 2 ] ],
+      [ [ "afs_circuitry_3", 1 ] ]
+    ]
+  },
+  {
+    "result": "bot_sentinel_lx",
+    "type": "recipe",
+    "category": "CC_ELECTRONIC",
+    "subcategory": "CSC_ELECTRONIC_OTHER",
+    "skill_used": "electronics",
+    "skills_required": [ [ "mechanics", 8 ], [ "computer", 7 ] ],
+    "difficulty": 9,
+    "time": "3 h",
+    "book_learn": [ [ "textbook_robots", 9 ], [ "recipe_lab_elec", 9 ] ],
+    "tools": [ [ [ "electrohack", 30 ] ] ],
+    "using": [ [ "soldering_standard", 30 ], [ "welding_standard", 15 ] ],
+    "qualities": [ { "id": "SCREW_FINE", "level": 1 }, { "id": "WRENCH", "level": 2 }, { "id": "BIONIC_ASSEMBLY", "level": 2 } ],
+    "components": [
+      [ [ "broken_afs_mon_sentinel_lx", 1 ] ],
+      [ [ "afs_circuitry_5", 1 ] ],
+      [ [ "afs_energy_storage_5", 1 ] ],
+      [ [ "afs_material_4", 2 ] ],
+      [ [ "afs_optics_4", 2 ] ],
+      [ [ "afs_neural_io_4", 1 ] ]
+    ]
   }
 ]
