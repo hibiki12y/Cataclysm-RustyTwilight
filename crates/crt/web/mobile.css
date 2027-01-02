@@ -29,11 +29,25 @@ body:has(> .app-shell.has-mobile-controls) {
 
 .app-shell.has-mobile-controls ~ .overlay-backdrop {
   bottom: var(--mobile-dock-h);
+  padding: 16px 12px 12px;
+  overflow: hidden;
 }
 
-/* Hide the floating pad only on panels with their own touch controls.
-   Direction prompts and menus that depend on arrow keys still need it. */
-.app-shell:has(~ :is(.overlay-menu, .overlay-actions):not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
+.app-shell.has-mobile-controls ~ .overlay-backdrop > .dialog-card {
+  max-height: calc(100dvh - var(--mobile-dock-h) - 28px);
+  min-height: 0;
+}
+
+.app-shell.has-mobile-controls ~ .overlay-backdrop .dialog-card > :is(.dialog-body-wrap, .slot-modal-list, .help-grid, .log-modal-list, .bn-opt-body) {
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+/* Hide the floating pad on overlay dialogs and on panels with their own touch
+   controls. Direction prompts and menus that depend on arrow keys still need it. */
+.app-shell:has(~ .overlay-backdrop:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> :is([data-panel="pickup-rules"], [data-panel="safe_mode"])[data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-panel="vehicle-inspection"]:not([hidden]) > :is(.vehicle-header, .vehicle-editor)) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-nearby="true"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
@@ -44,6 +58,9 @@ body:has(> .app-shell.has-mobile-controls) {
 
 /* The phone overmap has pan buttons beside its markers. Search omits
    them and the full-size tile sidebar hides them, so keep the pad there. */
+.app-shell:not(:has(~ .overlay-backdrop:not([hidden]))) .viewport-pane:has(> #screen-modal:not([hidden]) .scenario-chart):not(:has(.om-controls)):not(:has(> #list-modal:not([hidden]))) :is(.mobile-dpad, .mobile-dpad-min) {
+  z-index: 25;
+}
 @media (max-width: 1080px), (max-height: 520px) {
   .viewport-pane:has(> .viewport-modal:not([hidden]) .om-controls) :is(.mobile-dpad, .mobile-dpad-min) {
     display: none;
@@ -207,12 +224,13 @@ body:has(> .app-shell.has-mobile-controls) {
   min-width: 30px;
 }
 
-/* Pillar 3: Translucent 3x3 8-way roguelike numpad / D-pad. */
+/* Pillar 3: Translucent 3x3 8-way roguelike numpad / D-pad.
+   Keep below viewport modals (20) and overlay dialogs (40-60), above map HUD (11-16). */
 .mobile-dpad {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  z-index: 62;
+  z-index: 18;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -314,7 +332,7 @@ body:has(> .app-shell.has-mobile-controls) {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  z-index: 62;
+  z-index: 18;
   width: 40px;
   height: 40px;
   padding: 0;

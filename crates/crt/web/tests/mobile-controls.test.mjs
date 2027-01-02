@@ -560,3 +560,30 @@ test('a trade keeps both columns clear of the direction pad', () => {
   update({ mode: 'move', map: true });
   assert.equal(h.els.mobileDpad.hidden, false);
 });
+
+/// Keep the floating mobile D-pad and its minimized restore button below
+/// viewport modals and overlay dialogs, hide them behind every overlay
+/// backdrop, and constrain dialog cards clear of `--mobile-dock-h`.
+test('mobile D-pad and dialog cards stay clear of modals and the dock', () => {
+  const styleCss = fs.readFileSync(path.join(WEB_DIR, 'style.css'), 'utf8');
+  const mobileCss = fs.readFileSync(path.join(WEB_DIR, 'mobile.css'), 'utf8');
+  const zOf = (css, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const block = css.match(new RegExp(`^${escaped}\\s*\\{[^}]*\\}`, 'm'));
+    assert.ok(block, `missing rule for ${selector}`);
+    const z = block[0].match(/z-index:\s*(\d+)/);
+    assert.ok(z, `missing z-index in ${selector}`);
+    return Number(z[1]);
+  };
+  const viewportModalZ = zOf(styleCss, '.viewport-modal');
+  const slotOverlayZ = zOf(styleCss, '.overlay-backdrop');
+  const questionOverlayZ = zOf(styleCss, '.overlay-top');
+  const dpadZ = zOf(mobileCss, '.mobile-dpad');
+  const dpadMinZ = zOf(mobileCss, '.mobile-dpad-min');
+  const dockZ = zOf(mobileCss, '.mobile-dock');
+  assert.ok(dpadZ < viewportModalZ, `dpad z=${dpadZ} must be < viewport-modal z=${viewportModalZ}`);
+  assert.ok(dpadMinZ < viewportModalZ, `dpad-min z=${dpadMinZ} must be < viewport-modal z=${viewportModalZ}`);
+  assert.ok(viewportModalZ < slotOverlayZ && slotOverlayZ < questionOverlayZ && questionOverlayZ < dockZ);
+  assert.match(mobileCss, /\.app-shell:has\(~\s*\.overlay-backdrop:not\(\[hidden\]\)\)\s*:is\(\.mobile-dpad,\s*\.mobile-dpad-min\)/);
+  assert.match(mobileCss, /\.app-shell\.has-mobile-controls\s*~\s*\.overlay-backdrop\s*>\s*\.dialog-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*var\(--mobile-dock-h\)/);
+});
