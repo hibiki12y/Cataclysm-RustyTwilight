@@ -88,20 +88,9 @@ fn engine_kinds(world: &World, v: &Vehicle) -> (bool, bool) {
     (any, motor)
 }
 
-/// Whether the vehicle has any working powered lamp or currently lit lights.
+/// Whether the vehicle has any working lamp across its decks or currently lit lights.
 fn has_lights(world: &World, v: &Vehicle) -> bool {
-    if v.lights_on {
-        return true;
-    }
-    let Ok(data) = world.map().catalog().vehicle_catalog() else {
-        return false;
-    };
-    v.parts.iter().any(|part| {
-        part.hp > 0
-            && data.parts().get(&part.part).is_some_and(|def| {
-                def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT"))
-            })
-    })
+    world.vehicle_has_lights(v.id)
 }
 
 /// Whether the vehicle can be offered for folding (matches `examine.rs`).
@@ -273,8 +262,8 @@ pub(super) fn controls_list(session: &Session, _: &PanelMenu, lang: Language) ->
             true,
         );
     }
-    if (driving || has_lights(world, v)) && has_lights(world, v) {
-        let label = if v.lights_on {
+    if has_lights(world, v) {
+        let label = if world.vehicle_shines(v.id) {
             tr("전조등 끄기", "Turn off headlights")
         } else {
             tr("전조등 켜기", "Turn on headlights")
@@ -1515,5 +1504,417 @@ mod tests {
         game.scenario_action("control_vehicle").unwrap();
         let after = panels::current(&game, Language::En).unwrap();
         assert!(label(&after, 'b').is_some_and(|s| s.contains("Brake hold: on")));
+    }
+
+    fn light_row(game: &Session, lang: Language) -> Option<String> {
+        panels::current(game, lang)?
+            .rows
+            .into_iter()
+            .find(|r| r.shortcut == Some('l'))
+            .map(|r| r.cells.join(" ").trim().to_owned())
+    }
+
+    fn scenario_lot_with_parts(
+        vehicle: &str,
+        extra_parts: &[serde_json::Value],
+    ) -> (Session<'static>, u32) {
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut initial = start.build(data, Some(maps)).unwrap();
+        let clock = initial.calendar().unwrap();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows": vec![".".repeat(40); 40], "fill_ter": "t_pavement"}),
+        )
+        .unwrap();
+        let fresh = || {
+            let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 7 }).unwrap();
+            world.enable_wave(Wave::CURRENT).unwrap();
+            world.set_survivor(Survivor::new(data)).unwrap();
+            world.enable_injuries().unwrap();
+            world.enable_combat().unwrap();
+            world.enable_ranged().unwrap();
+            world
+                .enable_vehicles(data.vehicle_catalog().unwrap(), clock)
+                .unwrap();
+            world
+        };
+        let mut world = fresh();
+        let id = world
+            .spawn_vehicle(vehicle, Point { x: 10, y: 10 }, Direction::East, 0)
+            .unwrap();
+        if !extra_parts.is_empty() {
+            let mut saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+            saved["vehicles"]["vehicles"][0]["parts"]
+                .as_array_mut()
+                .unwrap()
+                .extend(extra_parts.iter().cloned());
+            let mut restored = fresh();
+            restored
+                .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(fresh()))
+                .unwrap();
+            world = restored;
+        }
+        let seat = {
+            let v = world.vehicle(id).unwrap();
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .find(|&p| controls_at(&world, v, p))
+                .expect("vehicle must have working controls")
+        };
+        initial.world = world;
+        initial.campaign.as_mut().unwrap().scenario_world = true;
+        let mut session = Session::new(initial);
+        walk_to(&mut session, seat);
+        (session, id)
+    }
+
+    fn double_decker_lot(
+        upstairs: bool,
+        upper_parts: &[serde_json::Value],
+    ) -> (Session<'static>, u32, u32) {
+        use crt_core::overmap::{RegionCoord, Vertical};
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut initial = start.build(data, Some(maps)).unwrap();
+        let clock = initial.calendar().unwrap();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows": vec![".".repeat(50); 50], "fill_ter": "t_pavement"}),
+        )
+        .unwrap();
+        let region = RegionCoord::new(1, 0).zone_id();
+        let make_region = || World::new(spec.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        let fresh = || {
+            let mut world = make_region();
+            world.enable_wave(Wave::CURRENT).unwrap();
+            world.set_survivor(Survivor::new(data)).unwrap();
+            world.enable_injuries().unwrap();
+            world.enable_combat().unwrap();
+            world.enable_ranged().unwrap();
+            world.enable_settlement(clock).unwrap();
+            world
+                .enable_vehicles(data.vehicle_catalog().unwrap(), clock)
+                .unwrap();
+            world.enable_vehicle_cables().unwrap();
+            world
+        };
+        let mut world = fresh();
+        world.enter_zone(&region, Some(make_region())).unwrap();
+        let lower_id = world
+            .spawn_vehicle(
+                "bus_double_decker",
+                Point { x: 25, y: 25 },
+                Direction::East,
+                100,
+            )
+            .unwrap();
+        let upper_id = world
+            .decks(lower_id)
+            .find(|d| d.is_upper_deck())
+            .expect("bus_double_decker must have an upper deck")
+            .id;
+        let landing_offset = world
+            .vehicle(upper_id)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|p| p.part == "vehicle_stair_landing")
+            .expect("upper deck stair landing")
+            .offset;
+        let upper_seat_offset = [landing_offset[0] + 1, landing_offset[1]];
+        let start_pos = if upstairs {
+            let lower = world.vehicle(lower_id).unwrap();
+            let part = lower
+                .parts
+                .iter()
+                .find(|p| p.part == "vehicle_stairs")
+                .expect("lower deck stairs");
+            lower.position(part.offset).unwrap()
+        } else {
+            let lower = world.vehicle(lower_id).unwrap();
+            lower
+                .parts
+                .iter()
+                .filter_map(|p| lower.position(p.offset))
+                .find(|&p| controls_at(&world, lower, p))
+                .expect("lower deck controls")
+        };
+        let mut saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+        if upstairs || !upper_parts.is_empty() {
+            let upper_json = saved["vehicles"]["vehicles"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|v| v["id"] == upper_id)
+                .expect("upper deck record");
+            let parts = upper_json["parts"].as_array_mut().unwrap();
+            if upstairs {
+                parts.push(json!({
+                    "part": "controls",
+                    "offset": upper_seat_offset,
+                    "hp": 100,
+                    "charges": 0
+                }));
+            }
+            parts.extend(upper_parts.iter().cloned());
+        }
+        saved["zones"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|z| z["id"] == region)
+            .expect("bus zone")["player"] = json!({"x": start_pos.x, "y": start_pos.y});
+        let mut restored = fresh();
+        restored
+            .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| {
+                Ok(make_region())
+            })
+            .unwrap();
+        world = restored;
+        let target_seat = if upstairs {
+            world.climb_vehicle(Vertical::Up, None, None).unwrap();
+            world
+                .vehicle(upper_id)
+                .unwrap()
+                .position(upper_seat_offset)
+                .unwrap()
+        } else {
+            start_pos
+        };
+        initial.world = world;
+        initial.campaign.as_mut().unwrap().scenario_world = true;
+        let mut session = Session::new(initial);
+        walk_to(&mut session, target_seat);
+        (session, lower_id, upper_id)
+    }
+
+    /// What: `vehicle-controls` (`^`) on the upper deck (`z=1`) of a
+    /// `bus_double_decker` offers `[l]` headlights, switches lamps mounted on
+    /// `z=0`, and flips the label using `world.vehicle_shines()` (`#599`).
+    /// Why: `bus_double_decker` places lights only on `z=0`, and previously
+    /// `has_lights` / `controls_list` inspected only `v.parts` and `v.lights_on`.
+    /// How: spawn `bus_double_decker`, mount `controls` beside the upper stair
+    /// landing, climb to `z=1`, open `^`, toggle `l` on and off, and verify
+    /// EN/KO labels, `vehicle_shines`, and replay parity.
+    #[test]
+    fn controls_menu_lights_work_from_upper_deck_of_bus_double_decker() {
+        let (mut game, lower_id, upper_id) = double_decker_lot(true, &[]);
+        let upper = game.mission.world.vehicle(upper_id).unwrap();
+        assert!(has_lights(&game.mission.world, upper));
+
+        game.scenario_action("control_vehicle").unwrap();
+        game.scenario_action("control_vehicle").unwrap();
+        assert_eq!(
+            light_row(&game, Language::En).as_deref(),
+            Some("[l] Turn on headlights")
+        );
+        assert_eq!(
+            light_row(&game, Language::Ko).as_deref(),
+            Some("[l] 전조등 켜기")
+        );
+
+        let mut table = Table::new(&game);
+        table.press(Input::Char('l'), &mut game);
+        assert!(game.mission.world.vehicle_shines(upper_id));
+        assert!(game.mission.world.vehicle_shines(lower_id));
+        assert!(!game.mission.world.vehicle(upper_id).unwrap().lights_on);
+        assert!(game.mission.world.vehicle(lower_id).unwrap().lights_on);
+
+        game.scenario_action("control_vehicle").unwrap();
+        assert_eq!(
+            light_row(&game, Language::En).as_deref(),
+            Some("[l] Turn off headlights")
+        );
+        assert_eq!(
+            light_row(&game, Language::Ko).as_deref(),
+            Some("[l] 전조등 끄기")
+        );
+
+        let mut copy = replayed(&game);
+        assert!(copy.mission.world.vehicle_shines(upper_id));
+        copy.scenario_action("control_vehicle").unwrap();
+        assert_eq!(
+            light_row(&copy, Language::En).as_deref(),
+            Some("[l] Turn off headlights")
+        );
+
+        table.press(Input::Char('l'), &mut game);
+        assert!(!game.mission.world.vehicle_shines(upper_id));
+        assert!(!game.mission.world.vehicle_shines(lower_id));
+        game.scenario_action("control_vehicle").unwrap();
+        assert_eq!(
+            light_row(&game, Language::En).as_deref(),
+            Some("[l] Turn on headlights")
+        );
+        assert_eq!(
+            light_row(&game, Language::Ko).as_deref(),
+            Some("[l] 전조등 켜기")
+        );
+    }
+
+    /// What: `vehicle-controls` (`^`) shows `Turn off headlights` on a deck
+    /// whose `lights_on` is `false` when another deck's lamp shines (`#599`).
+    /// Why: checking `v.lights_on` instead of `world.vehicle_shines(v.id)`
+    /// showed `Turn on headlights` while another deck's lamp was already lit.
+    /// How: mount a lit `atomic_lamp` on `z=1` of `bus_double_decker`, open `^`
+    /// from the `z=0` driver seat (`z0.lights_on == false`), verify `Turn off`
+    /// in EN/KO, press `l`, and verify all decks go dark.
+    #[test]
+    fn controls_menu_label_reads_vehicle_shines_when_other_deck_is_lit() {
+        let lit_atomic = json!({
+            "part": "atomic_lamp",
+            "offset": [0, 0],
+            "hp": 20,
+            "charges": 0,
+            "systems": {"lit": "own"}
+        });
+        let (mut game, lower_id, upper_id) = double_decker_lot(false, &[lit_atomic]);
+        assert!(!game.mission.world.vehicle(lower_id).unwrap().lights_on);
+        assert!(game.mission.world.vehicle_shines(lower_id));
+        assert!(game.mission.world.vehicle_shines(upper_id));
+
+        game.scenario_action("control_vehicle").unwrap();
+        game.scenario_action("control_vehicle").unwrap();
+        assert_eq!(
+            light_row(&game, Language::En).as_deref(),
+            Some("[l] Turn off headlights")
+        );
+        assert_eq!(
+            light_row(&game, Language::Ko).as_deref(),
+            Some("[l] 전조등 끄기")
+        );
+
+        let mut table = Table::new(&game);
+        table.press(Input::Char('l'), &mut game);
+        assert!(!game.mission.world.vehicle_shines(lower_id));
+        assert!(!game.mission.world.vehicle_shines(upper_id));
+        game.scenario_action("control_vehicle").unwrap();
+        assert_eq!(
+            light_row(&game, Language::En).as_deref(),
+            Some("[l] Turn on headlights")
+        );
+    }
+
+    /// What: `vehicle-controls` (`^`) offers and toggles self-powered
+    /// `ATOMIC_LIGHT` lamps (`atomic_lamp` and `atomic_light`, `epower == 0`)
+    /// with accurate `vehicle_shines` labels, while refusing plain light-wheel
+    /// mounts (`WHEEL_MOUNT_LIGHT` / `NEEDS_WHEEL_MOUNT_LIGHT`) and broken lamps
+    /// (`#599`). Why: `has_lights` previously required `epower < 0` and the
+    /// label checked `v.lights_on`, hiding atomic lamps and mislabelling them
+    /// once lit. How: test plain `bicycle`, broken `atomic_lamp`, working
+    /// `atomic_lamp` / `atomic_light`, and a same-deck dead-battery `headlight`
+    /// plus `atomic_lamp` across toggle and replay.
+    #[test]
+    fn controls_menu_offers_and_toggles_atomic_lamps_without_matching_wheel_mounts() {
+        {
+            let (mut plain, id) = scenario_lot_with_parts("bicycle", &[]);
+            assert!(!has_lights(
+                &plain.mission.world,
+                plain.mission.world.vehicle(id).unwrap()
+            ));
+            plain.scenario_action("control_vehicle").unwrap();
+            plain.scenario_action("control_vehicle").unwrap();
+            assert_eq!(light_row(&plain, Language::En), None);
+        }
+        {
+            let broken = json!({"part": "atomic_lamp", "offset": [0, 0], "hp": 0, "charges": 0});
+            let (mut game, id) = scenario_lot_with_parts("bicycle", &[broken]);
+            assert!(!has_lights(
+                &game.mission.world,
+                game.mission.world.vehicle(id).unwrap()
+            ));
+            game.scenario_action("control_vehicle").unwrap();
+            game.scenario_action("control_vehicle").unwrap();
+            assert_eq!(light_row(&game, Language::En), None);
+        }
+        for lamp in ["atomic_lamp", "atomic_light"] {
+            let part = json!({"part": lamp, "offset": [0, 0], "hp": 20, "charges": 0});
+            let (mut game, id) = scenario_lot_with_parts("bicycle", &[part]);
+            assert!(
+                has_lights(&game.mission.world, game.mission.world.vehicle(id).unwrap()),
+                "{lamp}"
+            );
+            game.scenario_action("control_vehicle").unwrap();
+            game.scenario_action("control_vehicle").unwrap();
+            assert_eq!(
+                light_row(&game, Language::En).as_deref(),
+                Some("[l] Turn on headlights"),
+                "{lamp}"
+            );
+            assert_eq!(
+                light_row(&game, Language::Ko).as_deref(),
+                Some("[l] 전조등 켜기"),
+                "{lamp}"
+            );
+
+            let mut table = Table::new(&game);
+            table.press(Input::Char('l'), &mut game);
+            assert!(game.mission.world.vehicle_shines(id), "{lamp}");
+            assert!(!game.mission.world.vehicle(id).unwrap().lights_on, "{lamp}");
+
+            game.scenario_action("control_vehicle").unwrap();
+            assert_eq!(
+                light_row(&game, Language::En).as_deref(),
+                Some("[l] Turn off headlights"),
+                "{lamp}"
+            );
+            assert_eq!(
+                light_row(&game, Language::Ko).as_deref(),
+                Some("[l] 전조등 끄기"),
+                "{lamp}"
+            );
+
+            let mut copy = replayed(&game);
+            assert!(copy.mission.world.vehicle_shines(id), "{lamp}");
+            copy.scenario_action("control_vehicle").unwrap();
+            assert_eq!(
+                light_row(&copy, Language::En).as_deref(),
+                Some("[l] Turn off headlights"),
+                "{lamp}"
+            );
+
+            table.press(Input::Char('l'), &mut game);
+            assert!(!game.mission.world.vehicle_shines(id), "{lamp}");
+            game.scenario_action("control_vehicle").unwrap();
+            assert_eq!(
+                light_row(&game, Language::En).as_deref(),
+                Some("[l] Turn on headlights"),
+                "{lamp}"
+            );
+        }
+        {
+            let parts = [
+                json!({"part": "headlight", "offset": [1, 0], "hp": 20, "charges": 0}),
+                json!({"part": "atomic_lamp", "offset": [0, 0], "hp": 20, "charges": 0}),
+            ];
+            let (mut game, id) = scenario_lot_with_parts("bicycle", &parts);
+            game.scenario_action("control_vehicle").unwrap();
+            game.scenario_action("control_vehicle").unwrap();
+            let mut table = Table::new(&game);
+            table.press(Input::Char('l'), &mut game);
+            assert!(game.mission.world.vehicle_shines(id));
+            assert!(!game.mission.world.vehicle(id).unwrap().lights_on);
+            game.scenario_action("control_vehicle").unwrap();
+            assert_eq!(
+                light_row(&game, Language::En).as_deref(),
+                Some("[l] Turn off headlights")
+            );
+            assert_eq!(
+                light_row(&game, Language::Ko).as_deref(),
+                Some("[l] 전조등 끄기")
+            );
+            table.press(Input::Char('l'), &mut game);
+            assert!(!game.mission.world.vehicle_shines(id));
+        }
     }
 }

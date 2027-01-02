@@ -167,6 +167,17 @@ impl Vehicle {
         self.lights_on || self.parts.iter().any(|p| p.systems.lit.is_some())
     }
 
+    /// Whether this deck has a working lamp that `ToggleLights` can switch.
+    /// When `own` is true (`B_VEHICLE_PARTS`+), self-powered lamps such as
+    /// `ATOMIC_LIGHT` count alongside battery-powered lamps.
+    pub(super) fn has_working_lamp(&self, data: &VehicleCatalog, own: bool) -> bool {
+        self.lamp_watts(data) > 0
+            || own
+                && self
+                    .working(data)
+                    .any(|(_, def)| current(def) == Some(Current::Own))
+    }
+
     /// Whether a lamp that burns battery power shines by itself.
     pub(super) fn lamps_on_battery(&self) -> bool {
         self.parts
@@ -200,6 +211,21 @@ impl Vehicle {
 }
 
 impl World<'_> {
+    /// Whether any deck of the vehicle is currently lit or has a working lamp
+    /// (battery-powered or self-powered such as `ATOMIC_LIGHT`) that
+    /// `ToggleLights` can switch.
+    pub fn vehicle_has_lights(&self, id: u32) -> bool {
+        if self.vehicle_shines(id) {
+            return true;
+        }
+        let Some(fleet) = self.fleet.as_ref() else {
+            return false;
+        };
+        let own = self.in_wave(gates::B_VEHICLE_PARTS);
+        self.decks(id)
+            .any(|deck| deck.has_working_lamp(&fleet.data, own))
+    }
+
     /// The same switch for the lamps of all decks.
     pub(super) fn switch_deck_lamps(
         &mut self,
@@ -308,5 +334,147 @@ mod tests {
             assert_eq!(at(Spread::Half, square), half, "{square:?}");
             assert_eq!(at(Spread::Circle, square), circle, "{square:?}");
         }
+    }
+
+    /// What: `World::vehicle_has_lights` reports true for working battery and
+    /// `ATOMIC_LIGHT` lamps across all decks as well as any currently lit
+    /// vehicle, while rejecting non-lamp `*_LIGHT` wheel flags, broken lamps,
+    /// and pre-`B_VEHICLE_PARTS` self-powered lamps (`#599`). Why: vehicle
+    /// controls must match `ToggleLights` across multi-deck vehicles and
+    /// self-powered lamps without falsely matching `WHEEL_MOUNT_LIGHT` /
+    /// `NEEDS_WHEEL_MOUNT_LIGHT`. How: build real catalog worlds at current and
+    /// pre-`B_VEHICLE_PARTS` waves with `bicycle`, `car`, `atomic_lamp`,
+    /// `atomic_light`, and `bus_double_decker`.
+    #[test]
+    fn vehicle_has_lights_checks_decks_atomic_lamps_and_wave() {
+        use crate::{
+            catalog::checkout::checkout,
+            overmap::RegionCoord,
+            vehicles::{PartSystems, VehiclePart},
+            Calendar, Direction, MapSpec, Point, Survivor, Wave,
+        };
+        use serde_json::json;
+
+        let data = &checkout().0;
+        let parts = data.vehicle_catalog().unwrap();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows": vec![".".repeat(50); 50], "fill_ter": "t_pavement"}),
+        )
+        .unwrap();
+        let make_world = |wave: Wave| {
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_vehicles(parts, Calendar::default()).unwrap();
+            w
+        };
+
+        let test_part = |part: &str, hp: u16| VehiclePart {
+            part: part.into(),
+            part_id: Default::default(),
+            offset: [0, 0],
+            hp,
+            fuel: None,
+            charges: 0,
+            liquid: None,
+            contents: Vec::new(),
+            systems: PartSystems::default(),
+        };
+
+        // Plain bicycle has WHEEL_MOUNT_LIGHT / NEEDS_WHEEL_MOUNT_LIGHT, no lamps.
+        let mut w = make_world(Wave::CURRENT);
+        let bike = w
+            .spawn_vehicle("bicycle", Point { x: 10, y: 10 }, Direction::East, 0)
+            .unwrap();
+        assert!(!w.vehicle_has_lights(bike));
+
+        // Working ATOMIC_LIGHT lamps count on B_VEHICLE_PARTS+ waves; broken ones do not.
+        for lamp in ["atomic_lamp", "atomic_light"] {
+            let mut w = make_world(Wave::CURRENT);
+            let bike = w
+                .spawn_vehicle("bicycle", Point { x: 10, y: 10 }, Direction::East, 0)
+                .unwrap();
+            w.vehicle_mut(bike).parts.push(test_part(lamp, 20));
+            w.vehicle_mut(bike).sync_part_ids(parts);
+            assert!(w.vehicle_has_lights(bike), "{lamp}");
+            w.vehicle_mut(bike).parts.last_mut().unwrap().hp = 0;
+            assert!(!w.vehicle_has_lights(bike), "broken {lamp}");
+        }
+
+        // Pre-B_VEHICLE_PARTS wave ignores self-powered lamps (matching ToggleLights).
+        let old = Wave::try_from(gates::B_VEHICLE_PARTS - 1).unwrap();
+        let mut w_old = make_world(old);
+        let bike_old = w_old
+            .spawn_vehicle("bicycle", Point { x: 10, y: 10 }, Direction::East, 0)
+            .unwrap();
+        w_old
+            .vehicle_mut(bike_old)
+            .parts
+            .push(test_part("atomic_lamp", 20));
+        w_old.vehicle_mut(bike_old).sync_part_ids(parts);
+        assert!(!w_old.vehicle_has_lights(bike_old));
+
+        // Individually lit battery lamp (lights_on == false) still shines and counts.
+        let mut w_car = make_world(Wave::CURRENT);
+        let car = w_car
+            .spawn_vehicle("car", Point { x: 20, y: 20 }, Direction::East, 0)
+            .unwrap();
+        assert!(w_car.vehicle_has_lights(car));
+        for p in &mut w_car.vehicle_mut(car).parts {
+            if current(parts.part_def(p)).is_some() {
+                p.hp = 0;
+            }
+        }
+        assert!(!w_car.vehicle_has_lights(car));
+        let lamp_idx = w_car
+            .vehicle(car)
+            .unwrap()
+            .parts
+            .iter()
+            .position(|p| current(parts.part_def(p)) == Some(Current::Battery))
+            .unwrap();
+        let part = &mut w_car.vehicle_mut(car).parts[lamp_idx];
+        part.hp = 20;
+        part.systems.lit = Some(Current::Battery);
+        assert!(!w_car.vehicle(car).unwrap().lights_on);
+        assert!(w_car.vehicle_shines(car));
+        assert!(w_car.vehicle_has_lights(car));
+
+        // Multi-deck bus_double_decker: headlights on z=0 count from z=1, and
+        // an atomic_lamp on z=1 counts from z=0 even when z=0 lamps are broken.
+        let mut w_bus = make_world(Wave::CURRENT);
+        let region = RegionCoord::new(1, 0).zone_id();
+        let map = World::new(spec.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        w_bus.enter_zone(&region, Some(map)).unwrap();
+        let lower = w_bus
+            .spawn_vehicle(
+                "bus_double_decker",
+                Point { x: 25, y: 25 },
+                Direction::East,
+                100,
+            )
+            .unwrap();
+        let upper = w_bus
+            .decks(lower)
+            .find(|d| d.is_upper_deck())
+            .expect("upper deck")
+            .id;
+        assert!(w_bus.vehicle_has_lights(lower));
+        assert!(w_bus.vehicle_has_lights(upper));
+        for p in &mut w_bus.vehicle_mut(lower).parts {
+            if current(parts.part_def(p)).is_some() {
+                p.hp = 0;
+            }
+        }
+        assert!(!w_bus.vehicle_has_lights(lower));
+        assert!(!w_bus.vehicle_has_lights(upper));
+        w_bus
+            .vehicle_mut(upper)
+            .parts
+            .push(test_part("atomic_lamp", 20));
+        w_bus.vehicle_mut(upper).sync_part_ids(parts);
+        assert!(w_bus.vehicle_has_lights(lower));
+        assert!(w_bus.vehicle_has_lights(upper));
     }
 }
