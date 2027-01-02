@@ -490,6 +490,7 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
         v.systems.autopilot = (!a.is_empty()).then_some(a);
         let keep = v.systems.autopilot.is_some();
         *world.vehicle_mut(id) = v;
+        world.sync_decks();
         keep
     };
 
@@ -695,6 +696,7 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
         v.speed = 0;
         v.clear_cruise();
         *world.vehicle_mut(id) = v;
+        world.sync_decks();
         return false;
     }
     let mine = next.wheel_hit().is_some();
@@ -720,6 +722,7 @@ fn stop_for_obstacle(world: &mut World<'_>, id: u32, mut v: Vehicle, second: u64
     v.speed = 0;
     v.engine_on = false;
     *world.vehicle_mut(id) = v;
+    world.sync_decks();
     world.noise(origin, ALERT_NOISE, second * u64::from(MOVES_PER_TURN));
 }
 
@@ -1031,6 +1034,7 @@ impl World<'_> {
             }
         }
         *self.vehicle_mut(id) = v;
+        self.sync_decks();
         Ok(())
     }
 
@@ -1115,6 +1119,7 @@ impl World<'_> {
             v.systems.autopilot = None;
         }
         *self.vehicle_mut(id) = v;
+        self.sync_decks();
         Ok(())
     }
 
@@ -1385,6 +1390,253 @@ mod tests {
             serde_json::to_value(next.snapshot().unwrap()).unwrap(),
             saved
         );
+    }
+
+    fn double_decker_pavement(wall: Option<Point>) -> World<'static> {
+        let data = &crate::catalog::checkout::checkout().0;
+        let mut cells = vec![
+            crate::Cell {
+                terrain: data.terrain("t_pavement").unwrap(),
+                furniture: None,
+            };
+            64 * 64
+        ];
+        if let Some(at) = wall {
+            cells[usize::from(at.y) * 64 + usize::from(at.x)].terrain =
+                data.terrain("t_wall").unwrap();
+        }
+        World::new(
+            crate::Map::from_cells(data, 64, 64, cells),
+            Point { x: 0, y: 0 },
+        )
+        .unwrap()
+    }
+
+    fn double_decker_fresh() -> World<'static> {
+        let data = &crate::catalog::checkout::checkout().0;
+        let mut w = double_decker_pavement(None);
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        w.enable_traps(42).unwrap();
+        w.enable_vehicle_hazards(42).unwrap();
+        w
+    }
+
+    fn double_decker_world(wall: Option<Point>) -> (World<'static>, u32, u32) {
+        let region = crate::overmap::RegionCoord::new(1, 0);
+        let mut w = double_decker_fresh();
+        w.enter_zone(&region.zone_id(), Some(double_decker_pavement(wall)))
+            .unwrap();
+        let id = w
+            .spawn_vehicle(
+                "bus_double_decker",
+                Point { x: 25, y: 30 },
+                Direction::East,
+                100,
+            )
+            .unwrap();
+        let upper = w
+            .decks(id)
+            .find(|v| v.is_upper_deck())
+            .expect("upper deck")
+            .id;
+        for part in ["programmable_autopilot", "drive_by_wire_controls"] {
+            w.vehicle_mut(id).parts.push(super::super::VehiclePart {
+                part: part.into(),
+                part_id: super::super::PartCache::default(),
+                offset: [0, 0],
+                hp: 100,
+                fuel: None,
+                charges: 0,
+                liquid: None,
+                contents: Vec::new(),
+                systems: super::super::PartSystems::default(),
+            });
+        }
+        (w, id, upper)
+    }
+
+    fn reload_double_decker(w: &World<'static>, wall: Option<Point>) -> World<'static> {
+        let snap = w.snapshot().unwrap();
+        let mut restored = double_decker_fresh();
+        restored
+            .restore_snapshot(&snap, |_| Ok(double_decker_pavement(wall)))
+            .expect("multi-deck snapshot must reload without vehicle decks apart");
+        restored
+    }
+
+    /// What: turning autopilot off on a moving multi-deck vehicle zeroes
+    /// upper-deck speed so saves reload cleanly. Why: issue #857
+    /// (`set_vehicle_autopilot(Off)` omitted `sync_decks`, causing
+    /// `"vehicle decks apart"` on reload). How: drive `bus_double_decker` to
+    /// speed 1 under Follow autopilot, call `set_vehicle_autopilot(Off)`,
+    /// assert both decks reach speed 0, and reload the snapshot.
+    #[test]
+    fn autopilot_off_syncs_upper_deck_speed_for_save_reload() {
+        let (mut w, id, upper) = double_decker_world(None);
+        w.player = Point { x: 25, y: 28 };
+        w.set_vehicle_autopilot(id, AutopilotMode::Follow, Some(4), None)
+            .unwrap();
+        w.player = Point { x: 55, y: 30 };
+        w.advance_time(2 * MOVES_PER_TURN).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 1);
+
+        w.player = Point {
+            x: w.vehicle(id).unwrap().origin.x,
+            y: w.vehicle(id).unwrap().origin.y - 2,
+        };
+        w.set_vehicle_autopilot(id, AutopilotMode::Off, None, None)
+            .unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+        let restored = reload_double_decker(&w, None);
+        assert_eq!(restored.vehicle(id).unwrap().speed, 0);
+        assert_eq!(restored.vehicle(upper).unwrap().speed, 0);
+    }
+
+    /// What: releasing remote control on a moving multi-deck vehicle zeroes
+    /// upper-deck speed so saves reload cleanly. Why: issue #857
+    /// (`stop_remote_control` omitted `sync_decks`, causing
+    /// `"vehicle decks apart"` on reload). How: drive `bus_double_decker` to
+    /// speed 1 under remote control, call `stop_remote_control`, assert both
+    /// decks reach speed 0, and reload the snapshot.
+    #[test]
+    fn stop_remote_control_syncs_upper_deck_speed_for_save_reload() {
+        let (mut w, id, upper) = double_decker_world(None);
+        w.player = Point { x: 25, y: 26 };
+        let remote = w
+            .give_starting_item(w.map.catalog().item_kind("remotevehcontrol").unwrap())
+            .unwrap();
+        let cell = w
+            .give_starting_item(w.map.catalog().item_kind("light_battery_cell").unwrap())
+            .unwrap();
+        w.set_initial_charge(cell, 100).unwrap();
+        w.load_tool_cell(remote, cell).unwrap();
+        w.start_remote_control(id, remote).unwrap();
+        w.vehicle_action(
+            id,
+            super::super::VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 1);
+
+        w.stop_remote_control(id).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+        let restored = reload_double_decker(&w, None);
+        assert_eq!(restored.vehicle(id).unwrap().speed, 0);
+        assert_eq!(restored.vehicle(upper).unwrap().speed, 0);
+    }
+
+    /// What: automatic `tick_vehicle` stops (Follow arrival, cruise braking to
+    /// zero, obstacle stop, and dropped remote link) keep upper-deck speed
+    /// synchronized for snapshot reload. Why: issue #857 (`finish` and
+    /// `stop_for_obstacle` in `autopilot.rs` wrote `v.speed = 0` without
+    /// `sync_decks`). How: drive `bus_double_decker` to speed 1 and trigger
+    /// each stop path, asserting both decks report speed 0 and reload cleanly.
+    #[test]
+    fn autopilot_tick_stops_sync_upper_deck_speed_for_save_reload() {
+        // Subcase 1: Follow autopilot arrives within follow_distance (`finish`).
+        let (mut w, id, upper) = double_decker_world(None);
+        w.player = Point { x: 25, y: 28 };
+        w.set_vehicle_autopilot(id, AutopilotMode::Follow, Some(4), None)
+            .unwrap();
+        w.player = Point { x: 55, y: 30 };
+        w.advance_time(2 * MOVES_PER_TURN).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 1);
+        w.player = Point {
+            x: w.vehicle(id).unwrap().origin.x + 4,
+            y: w.vehicle(id).unwrap().origin.y,
+        };
+        w.advance_time(MOVES_PER_TURN).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+        let _ = reload_double_decker(&w, None);
+
+        // Subcase 2: Cruise control brakes to next_speed == 0 (`finish`).
+        let (mut w, id, upper) = double_decker_world(None);
+        w.player = w.vehicle(id).unwrap().seat(w.parts_data()).unwrap();
+        w.vehicle_action(id, super::super::VehicleAction::Board)
+            .unwrap();
+        w.vehicle_action(id, super::super::VehicleAction::Start)
+            .unwrap();
+        w.vehicle_action(
+            id,
+            super::super::VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 1);
+        w.set_vehicle_cruise(id, Some(0)).unwrap();
+        w.advance_time(MOVES_PER_TURN).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+        let _ = reload_double_decker(&w, None);
+
+        // Subcase 3: Obstacle ahead triggers `stop_for_obstacle`.
+        let wall = Some(Point { x: 30, y: 30 });
+        let (mut w, id, upper) = double_decker_world(wall);
+        w.player = Point { x: 25, y: 28 };
+        w.set_vehicle_autopilot(id, AutopilotMode::Follow, Some(2), None)
+            .unwrap();
+        w.player = Point { x: 55, y: 30 };
+        // Advance one step at a time until moving, then until obstacle stops it.
+        let mut saw_moving = false;
+        for _ in 0..10 {
+            w.advance_time(MOVES_PER_TURN).unwrap();
+            if w.vehicle(id).unwrap().speed > 0 {
+                saw_moving = true;
+            } else if saw_moving {
+                break;
+            }
+        }
+        assert!(saw_moving, "bus should have moved before hitting obstacle");
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+        let _ = reload_double_decker(&w, wall);
+
+        // Subcase 4: Remote link invalidated mid-move (`finish`).
+        let (mut w, id, upper) = double_decker_world(None);
+        w.player = Point { x: 25, y: 26 };
+        let remote = w
+            .give_starting_item(w.map.catalog().item_kind("remotevehcontrol").unwrap())
+            .unwrap();
+        let cell = w
+            .give_starting_item(w.map.catalog().item_kind("light_battery_cell").unwrap())
+            .unwrap();
+        w.set_initial_charge(cell, 100).unwrap();
+        w.load_tool_cell(remote, cell).unwrap();
+        w.start_remote_control(id, remote).unwrap();
+        w.vehicle_action(
+            id,
+            super::super::VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 1);
+        w.put_unit(remote, Some(Point { x: 25, y: 26 }));
+        w.advance_time(MOVES_PER_TURN).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle(upper).unwrap().speed, 0);
+        let _ = reload_double_decker(&w, None);
     }
 }
 
