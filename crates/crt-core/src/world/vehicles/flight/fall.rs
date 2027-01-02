@@ -114,7 +114,7 @@ impl World<'_> {
     /// turn.
     pub(super) fn settle_flight(&mut self, id: u32) {
         let Some(v) = self.vehicle(id) else { return };
-        if v.zone != self.active_zone() || self.map.elevation() == 0 || !self.adrift(v) {
+        if v.zone != self.active_zone() || self.map.elevation() == 0 || !self.can_fall(v) {
             return;
         }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
@@ -139,7 +139,7 @@ impl World<'_> {
         let mut report = VehicleReport::default();
         let mut floors = 0_u8;
         let speed = |floors: u8| (2.0 * GRAVITY * FLOOR_HEIGHT * f64::from(floors)).sqrt();
-        while self.adrift(&v) {
+        while self.can_fall(&v) {
             let next = self.ensure_floor(&v.zone, Vertical::Down, FloorSource::Bare)?;
             floors += 1;
             let hit = blow(mass, BODY, 0.3, speed(floors)) as u32;

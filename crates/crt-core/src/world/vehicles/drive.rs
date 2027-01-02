@@ -367,7 +367,10 @@ impl World<'_> {
                     "unknown action"
                 );
                 ensure!(aboard == Some(id) && !self.passenger_only(), "not driving");
-                if running || self.aloft(lead.as_ref().unwrap_or(&v), &data).is_some() {
+                if running
+                    || self.aloft(lead.as_ref().unwrap_or(&v), &data).is_some()
+                    || !self.vehicle_ground(&self.map, &v, self.player)
+                {
                     next.fleet.as_mut().expect("enabled").state.passenger_only = true;
                     let hull = lead.as_mut().unwrap_or(&mut v);
                     hull.systems.coast =
