@@ -1012,7 +1012,7 @@ impl Session<'_> {
         };
         // Attack, disarm and steal belong to Talk. Still allow answers
         // to questions already pending in a checkpoint from an older game.
-        if !trading || self.community.accost.is_some() {
+        if self.community.input == Talk || self.community.accost.is_some() {
             if let Some(result) = self.accost_key(key) {
                 return result;
             }
@@ -1588,5 +1588,135 @@ impl Session<'_> {
             }
         }
         info
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        client::tests::{assert_same, checkout},
+        controls::panels::tests::reload,
+        mission::{CampaignRules, Start},
+    };
+    use crt_core::Survivor;
+
+    fn merchant_session() -> (Session<'static>, u32) {
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(77),
+            quest_giver: Some("evac_merchant"),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mission = start.build(data, Some(maps)).unwrap();
+        let mut game = Session::new(mission);
+        game.key('"').unwrap();
+        assert_eq!(game.mode, Mode::Community);
+        assert_eq!(game.community.input, CommunityInput::Talk);
+        let id = game.community.selected(&game.mission.world).unwrap().id;
+        assert!(game.mission.world.can_accost(id));
+        assert!(game.mission.world.can_disarm(id));
+        assert!(game.mission.world.steal_choices(id).len() > 1);
+        (game, id)
+    }
+
+    /// Attack (`*`), Disarm (`/`), and Steal (`-`) must not open accost
+    /// prompts on non-Talk community screens (`Buy`, `Sell`, `Mission`,
+    /// `Teach`, `Donate`), while still opening and cancelling normally on
+    /// `CommunityInput::Talk`. Reproduces #671 with the seed-77 evac merchant.
+    #[test]
+    fn accost_keys_only_open_on_talk_screen() {
+        let (mut game, id) = merchant_session();
+        let pages = [
+            CommunityInput::Buy,
+            CommunityInput::Sell,
+            CommunityInput::Mission,
+            CommunityInput::Teach,
+            CommunityInput::Donate,
+        ];
+        for page in pages {
+            game.key(page.key()).unwrap();
+            assert_eq!(game.community.input, page);
+            for key in [ATTACK, DISARM, STEAL] {
+                assert!(
+                    game.key(key).is_err(),
+                    "key `{key}` should be rejected on {page:?}"
+                );
+                assert_eq!(
+                    game.community.accost, None,
+                    "key `{key}` must not open accost on {page:?}"
+                );
+                assert_eq!(game.community.input, page);
+            }
+        }
+
+        game.key(CommunityInput::Talk.key()).unwrap();
+        assert_eq!(game.community.input, CommunityInput::Talk);
+        for (key, expected) in [
+            (ATTACK, Accost::Attack),
+            (DISARM, Accost::Disarm),
+            (STEAL, Accost::Steal(0)),
+        ] {
+            game.key(key).unwrap();
+            assert_eq!(game.community.accost, Some(expected));
+            game.key('n').unwrap();
+            assert_eq!(game.community.accost, None);
+            assert_eq!(game.community.input, CommunityInput::Talk);
+        }
+        assert!(!game.mission.world.npc(id).unwrap().hostile);
+    }
+
+    /// A pending accost prompt restored from an older checkpoint on a non-Talk
+    /// screen must remain answerable (`j`/`k` for Steal, `n` to cancel, `y` to
+    /// confirm), while cancelling returns to the page without re-enabling
+    /// accost shortcuts there. Verifies checkpoint compatibility for #671.
+    #[test]
+    fn pending_accost_from_checkpoint_still_answers_outside_talk() {
+        let (mut game, id) = merchant_session();
+        game.key(CommunityInput::Buy.key()).unwrap();
+        assert_eq!(game.community.input, CommunityInput::Buy);
+        game.community.accost = Some(Accost::Steal(0));
+
+        let mut game = reload(&game);
+        assert_eq!(game.community.input, CommunityInput::Buy);
+        assert_eq!(game.community.accost, Some(Accost::Steal(0)));
+        assert!(game.key('m').is_err());
+        game.key('j').unwrap();
+        assert_eq!(game.community.accost, Some(Accost::Steal(1)));
+        game.key('k').unwrap();
+        assert_eq!(game.community.accost, Some(Accost::Steal(0)));
+        game.key('n').unwrap();
+        assert_eq!(game.community.accost, None);
+        assert_eq!(game.community.input, CommunityInput::Buy);
+        for key in [ATTACK, DISARM, STEAL] {
+            assert!(game.key(key).is_err());
+            assert_eq!(game.community.accost, None);
+        }
+
+        game.key(CommunityInput::Mission.key()).unwrap();
+        assert_eq!(game.community.input, CommunityInput::Mission);
+        game.community.accost = Some(Accost::Attack);
+        let mut game = reload(&game);
+        assert_eq!(game.community.input, CommunityInput::Mission);
+        assert_eq!(game.community.accost, Some(Accost::Attack));
+        game.key('y').unwrap();
+        assert_eq!(game.mode, Mode::Move);
+        assert!(game.mission.world.npc(id).unwrap().hostile);
+
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(77),
+            quest_giver: Some("evac_merchant"),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut replayed = Session::new(start.build(data, Some(maps)).unwrap());
+        replayed.replay(game.commands()).unwrap();
+        assert_same(&game, &replayed, "replayed checkpointed accost");
     }
 }
