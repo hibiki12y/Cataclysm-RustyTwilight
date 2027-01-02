@@ -13,7 +13,7 @@
   {
     "type": "npc",
     "id": "whately_cousin",
-    "//": "Abomination.  Change the chat if this loads.",
+    "//": "Whately clan cousin and guard.",
     "name_suffix": "Cousin",
     "class": "whately_cousin",
     "attitude": 1,

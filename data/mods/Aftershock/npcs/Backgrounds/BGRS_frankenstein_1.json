@@ -1,0 +1,31 @@
+[
+  {
+    "id": "BGRS_FRANKENSTEIN_1_STORY1",
+    "type": "talk_topic",
+    "dynamic_line": "Last thing I remember clearly is the buzz of alien saws and a glass cylinder filling with cold brine.  After that, just dark and static until you threw the switch.",
+    "responses": [
+      { "text": "What does the new body feel like?", "topic": "BGRS_FRANKENSTEIN_1_STORY2" },
+      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
+      { "text": "<end_talking>", "topic": "TALK_DONE" }
+    ]
+  },
+  {
+    "id": "BGRS_FRANKENSTEIN_1_STORY2",
+    "type": "talk_topic",
+    "dynamic_line": "Heavy, twitchy, and wired together with scraps that don't quite match.  Half my nerves think I'm still missing my limbs, and the other half feel voltage humming down the seams.",
+    "responses": [
+      { "text": "Do you wish I'd left you in the jar?", "topic": "BGRS_FRANKENSTEIN_1_STORY3" },
+      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
+      { "text": "<end_talking>", "topic": "TALK_DONE" }
+    ]
+  },
+  {
+    "id": "BGRS_FRANKENSTEIN_1_STORY3",
+    "type": "talk_topic",
+    "dynamic_line": "Not for a second.  It's ugly, sure, and the Whatelys' handiwork gives me the creeps, but I can walk, I can swing back, and the mi-go don't own me anymore.",
+    "responses": [
+      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
+      { "text": "<end_talking>", "topic": "TALK_DONE" }
+    ]
+  }
+]

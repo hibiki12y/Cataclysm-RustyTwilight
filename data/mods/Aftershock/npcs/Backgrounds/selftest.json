@@ -23,10 +23,6 @@
     "id": "BGSS_SELFTEST_STORY3",
     "type": "talk_topic",
     "dynamic_line": "It's certainly helped me survive so far.  Was there even a choice not to take advantage of that?",
-    "responses": [
-      { "text": "How did it end?", "topic": "BGSS_SELFTEST_STORY3" },
-      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
-      { "text": "<end_talking>", "topic": "TALK_DONE" }
-    ]
+    "responses": [ { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" }, { "text": "<end_talking>", "topic": "TALK_DONE" } ]
   }
 ]

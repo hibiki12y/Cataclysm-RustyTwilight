@@ -109,5 +109,108 @@
     "id": "TALK_WHATELY_ask_mood",
     "dynamic_line": "Family keeps me busy and our experiments and projects take up the rest of my time.",
     "responses": [ { "text": "I'm glad you stay busy.", "topic": "TALK_WHATELY_1" } ]
+  },
+  {
+    "type": "item_group",
+    "id": "whately_shopkeeper_trade",
+    "subtype": "distribution",
+    "entries": [
+      { "item": "mutagen_migo", "container-item": "flask_glass", "prob": 30 },
+      { "item": "iv_mutagen_migo", "container-item": "flask_glass", "prob": 15 },
+      { "item": "purifier", "container-item": "flask_glass", "prob": 20 },
+      { "item": "afs_biomaterial_1", "prob": 40 },
+      { "item": "afs_biomaterial_2", "prob": 30 },
+      { "item": "afs_biomaterial_3", "prob": 20 },
+      { "item": "afs_circuitry_1", "prob": 30 },
+      { "item": "afs_circuitry_2", "prob": 20 },
+      { "group": "chem_lab", "prob": 80 },
+      { "group": "dissection", "prob": 60 },
+      { "group": "bionics_common", "prob": 40 },
+      { "group": "drugs_pharmacy", "prob": 60 },
+      { "group": "lmoe_guns", "prob": 30 }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_WILHEMINA_WHATELY_1",
+    "dynamic_line": {
+      "u_has_var": "u_whately_ally",
+      "type": "faction",
+      "context": "whately",
+      "value": "yes",
+      "yes": "Cyrus says you've earned the run of our stores, cousin-by-service.  What do you need?",
+      "no": "Wilhemina Whately.  I keep the family's stores in order.  If Cyrus hasn't thrown you out, I suppose I can sell you our surplus."
+    },
+    "responses": [
+      { "text": "Let's see what you have to trade.", "effect": "start_trade", "topic": "TALK_WILHEMINA_WHATELY_1" },
+      { "text": "When will you restock?", "topic": "TALK_WILHEMINA_WHATELY_restock" },
+      { "text": "What is this bunker?", "topic": "TALK_WILHEMINA_WHATELY_place" },
+      { "text": "Tell me about the Whately family.", "topic": "TALK_WILHEMINA_WHATELY_family" },
+      { "text": "I'll be on my way.", "topic": "TALK_DONE" }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_WILHEMINA_WHATELY_restock",
+    "dynamic_line": "Caravans don't reach us like they used to, but I rotate surplus out of the deep vaults every <interval>.",
+    "responses": [ { "text": "Good to know.", "topic": "TALK_WILHEMINA_WHATELY_1" }, { "text": "I'll come back later.", "topic": "TALK_DONE" } ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_WILHEMINA_WHATELY_place",
+    "dynamic_line": "Cyrus had this shelter dug decades before anyone else saw the sky cracking.  Keep your hands off the sealed lockers and stick to my counter.",
+    "responses": [
+      { "text": "Show me what's for sale.", "effect": "start_trade", "topic": "TALK_WILHEMINA_WHATELY_1" },
+      { "text": "Understood.", "topic": "TALK_WILHEMINA_WHATELY_1" }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_WILHEMINA_WHATELY_family",
+    "dynamic_line": {
+      "u_has_var": "u_whately_ally",
+      "type": "faction",
+      "context": "whately",
+      "value": "yes",
+      "yes": "Three hundred years of New England neighbors whispering behind our backs, and look who survived.  Cyrus doesn't name outsiders kin lightly—don't make him regret it.",
+      "no": "The Whatelys look after their own.  Millyficent has the mortuary up north, Cyrus holds the bunker here, and the rest of us keep the bloodline fed and armed."
+    },
+    "responses": [ { "text": "Let's talk about something else.", "topic": "TALK_WILHEMINA_WHATELY_1" } ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_NICODEMUS_WHATELY_1",
+    "dynamic_line": {
+      "u_has_var": "u_whately_ally",
+      "type": "faction",
+      "context": "whately",
+      "value": "yes",
+      "yes": "Word came down from Uncle Cyrus that you're family business now.  Good—I hate having to clean blood off metal floors.",
+      "no": "Name's Nicodemus.  I'm the one who handles problems that get past the turrets upstairs.  Keep your weapons down while you're under our roof."
+    },
+    "responses": [
+      { "text": "What do you guard down here?", "topic": "TALK_NICODEMUS_WHATELY_duty" },
+      { "text": "How do the Whatelys feel about outsiders?", "topic": "TALK_NICODEMUS_WHATELY_outsiders" },
+      { "text": "Just passing through.", "topic": "TALK_DONE" }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_NICODEMUS_WHATELY_duty",
+    "dynamic_line": "The lower vaults, the living quarters, and whatever Cyrus drags out of the mi-go towers.  If something breaks loose in the night, I put it back down.",
+    "responses": [ { "text": "Sounds like you stay busy.", "topic": "TALK_NICODEMUS_WHATELY_1" } ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_NICODEMUS_WHATELY_outsiders",
+    "dynamic_line": {
+      "u_has_var": "u_whately_ally",
+      "type": "faction",
+      "context": "whately",
+      "value": "yes",
+      "yes": "Usually?  Spare parts.  You're the exception, so long as you keep pulling your weight for Cyrus.",
+      "no": "Outsiders are either customers, test subjects, or trespassers.  Talk to Cyrus if you want to stay on the right side of that list."
+    },
+    "responses": [ { "text": "Fair enough.", "topic": "TALK_NICODEMUS_WHATELY_1" } ]
   }
 ]

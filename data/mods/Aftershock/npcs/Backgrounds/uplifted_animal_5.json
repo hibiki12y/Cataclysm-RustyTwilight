@@ -23,10 +23,6 @@
     "id": "BGSS_UPLIFTED_ANIMAL_5_STORY3",
     "type": "talk_topic",
     "dynamic_line": "Others may have survived but I doubt it.  I certainly hope they haven't come back.",
-    "responses": [
-      { "text": "How did it end?", "topic": "BGSS_UPLIFTED_ANIMAL_5_STORY3" },
-      { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" },
-      { "text": "<end_talking>", "topic": "TALK_DONE" }
-    ]
+    "responses": [ { "text": "<done_conversation_section>", "topic": "TALK_FRIEND" }, { "text": "<end_talking>", "topic": "TALK_DONE" } ]
   }
 ]

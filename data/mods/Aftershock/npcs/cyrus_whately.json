@@ -41,6 +41,11 @@
         "condition": { "u_has_var": "u_met_cyrus", "type": "general", "context": "meeting", "value": "yes" },
         "topic": "TALK_MISSION_LIST"
       },
+      {
+        "text": "Now that the mi-go surgeon is dead, where do I stand with the Whately family?",
+        "condition": { "u_has_var": "u_whately_ally", "type": "faction", "context": "whately", "value": "yes" },
+        "topic": "TALK_CYRUS_aftermath"
+      },
       { "text": "I'm going on my way now.", "topic": "TALK_DONE" }
     ]
   },
@@ -92,6 +97,21 @@
     "responses": [ { "text": "This is not reassuring.", "topic": "TALK_CYRUS_1" } ]
   },
   {
+    "type": "talk_topic",
+    "id": "TALK_CYRUS_aftermath",
+    "dynamic_line": "You walked into a Yuggothian spire, proved my notes work in blood and copper, and lived to report back.  As patriarch, I name you cousin-by-service.  Wilhemina has orders to trade our stores with you, and Nicodemus won't draw his hatchet when you walk the lower halls.",
+    "responses": [
+      { "text": "What happens to the rest of the revived subjects?", "topic": "TALK_CYRUS_aftermath_subjects" },
+      { "text": "I'll remember that.", "topic": "TALK_CYRUS_1" }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_CYRUS_aftermath_subjects",
+    "dynamic_line": "You have my notes now.  Every brain left screaming in a mi-go jar is a soul we can wrench back into the world of the living—and a debt the aliens will pay in kind.",
+    "responses": [ { "text": "Let's talk about something else.", "topic": "TALK_CYRUS_1" } ]
+  },
+  {
     "id": "MISSION_FRANKENSTEIN_1",
     "type": "mission_definition",
     "name": "In the absence of life",
@@ -133,7 +153,7 @@
       "offer": "I want to test something and I need a viable version to reverse engineer.  Bring me one neurosynaptic interface matrix.",
       "accepted": "Without this all that's possible is 'Ye liveliest awfulness'.",
       "rejected": "You'd give up a new world just to bring back Foodplace!",
-      "advice": "You're going to have to hunt this down.",
+      "advice": "Look in deep research labs, cybernetics vaults, or dismantle heavy military and sentinel robots for intact neural interfaces.",
       "inquire": "Have you found my matrix?",
       "success": "Have this.",
       "success_lie": "How could you possibly lie to me about an object you have not put in my hands.",
@@ -149,7 +169,7 @@
     "goal": "MGOAL_FIND_ITEM",
     "difficulty": 4,
     "value": 0,
-    "item": "mutagen",
+    "item": "mutagen_alpha",
     "count": 3,
     "origins": [ "ORIGIN_SECONDARY" ],
     "followup": "MISSION_FRANKENSTEIN_4",
@@ -175,7 +195,7 @@
     "difficulty": 6,
     "value": 0,
     "item": "bot_broken_cyborg",
-    "count": 3,
+    "count": 1,
     "origins": [ "ORIGIN_SECONDARY" ],
     "followup": "MISSION_FRANKENSTEIN_5",
     "dialogue": {
@@ -185,35 +205,77 @@
       "rejected": "I'm telling you they're already brain dead.",
       "advice": "Look for surgical centers inside the labs.",
       "inquire": "So where are my fresh parts?",
-      "success": "I've got something more potent for you this time.",
+      "success": "Intact chassis, usable neural mounts—splendid.  Take these purifiers and salvaged boards; we're almost ready to throw the switch.",
       "success_lie": "Lies and the lying liars who tell them.",
       "failure": "What kinds of body modifications do you have?"
     },
-    "end": { "effect": [ { "u_buy_item": "iv_mutagen_migo", "container": "bottle_glass", "count": 3 } ] }
+    "end": {
+      "effect": [
+        { "u_buy_item": "purifier", "container": "bottle_glass", "count": 2 },
+        { "u_buy_item": "afs_circuitry_3", "count": 2 }
+      ]
+    }
   },
   {
     "id": "MISSION_FRANKENSTEIN_5",
     "type": "mission_definition",
     "name": "A-Mi-go, You-go find me some brains",
-    "description": "Find 6 living brains in jars.",
-    "//": "Sometime consider changing the end effect of this item and making the test site it's own quest.",
+    "description": "Find 2 living brains in jars.",
     "goal": "MGOAL_FIND_ITEM",
     "difficulty": 8,
     "value": 0,
     "item": "living_brain_jar",
     "count": 2,
     "origins": [ "ORIGIN_SECONDARY" ],
+    "followup": "MISSION_FRANKENSTEIN_6",
     "dialogue": {
       "describe": "I need some brains, but brains that are still living.  We've got our own brain blasters, but I won't risk them in experiments.",
-      "offer": "If this works I may be able to give some of these poor souls bodies again.  Six should do.",
+      "offer": "If this works I may be able to give some of these poor souls bodies again.  Two should do.",
       "accepted": "I knew I could count on your generosity.",
       "rejected": "I would have given you the title of Whately family Igor.",
       "advice": "Brain blasters, that's what I call them.  Some kind of automated weapon system the mi-go use.",
       "inquire": "They speak sometimes.  I wonder if they still think.",
-      "success": "Go somewhere, far away, and then connect the power system.  Come back and tell me how things went.",
+      "success": "It's done—take the chassis and my full folio of notes so you can assemble more yourself.  Activate the subject away from the bunker, and come see me when you're ready for a real field test.",
       "success_lie": "Thanks for trying…  I guess.",
       "failure": "I can't be Dr Frankenstein unless you get me these."
     },
-    "end": { "effect": [ { "u_buy_item": "inactive_frankenstein", "count": 1 } ] }
+    "end": {
+      "effect": [
+        { "u_buy_item": "inactive_frankenstein", "count": 1 },
+        { "u_buy_item": "cyrus'_notes", "count": 1 }
+      ]
+    }
+  },
+  {
+    "id": "MISSION_FRANKENSTEIN_6",
+    "type": "mission_definition",
+    "name": "Field Test: Mi-Go Vivisector",
+    "description": "Hunt down a mi-go surgeon at a mi-go scout tower or encampment to field-test Cyrus's work, then report back to Cyrus Whately.",
+    "goal": "MGOAL_KILL_MONSTER_TYPE",
+    "monster_type": "mon_mi_go_surgeon",
+    "monster_kill_goal": 1,
+    "difficulty": 9,
+    "value": 0,
+    "origins": [ "ORIGIN_SECONDARY" ],
+    "has_generic_rewards": false,
+    "dialogue": {
+      "describe": "Mi-go surgeons run the harvesting pens inside their towers and encampments.  Take our work into the field and put one down.",
+      "offer": "An experiment isn't finished until it survives the field.  Find a mi-go scout tower or encampment where one of their surgeons is operating.  Bring your revived subject if you dare, kill a mi-go surgeon, and report back to me.",
+      "accepted": "Magnificent.  Let Yuggoth see what New England ingenuity can stitch back together.",
+      "rejected": "Cold feet now?  After everything we assembled?",
+      "advice": "Mi-go towers and encampments are sweltering, toxic traps.  Bring gas protection, heavy firepower, and a way to breach resin walls.",
+      "inquire": "Have you put down one of those mi-go surgeons yet?",
+      "success": "Dead by the hands of what it tried to dissect!  Cousin-by-service, you have earned the Whately name.  Take one of our brain-blaster units and my finest serum; Wilhemina will open the family stores to you from now on.",
+      "success_lie": "Do not insult a doomseer with empty boasts.",
+      "failure": "A shame.  I thought you had the stomach for real science."
+    },
+    "end": {
+      "opinion": { "trust": 3, "value": 3 },
+      "effect": [
+        { "u_buy_item": "bot_migoturret", "count": 1 },
+        { "u_buy_item": "iv_mutagen_migo", "container": "flask_glass", "count": 2 },
+        { "u_add_var": "u_whately_ally", "type": "faction", "context": "whately", "value": "yes" }
+      ]
+    }
   }
 ]

@@ -41,6 +41,11 @@
         "condition": { "u_has_var": "u_met_prepnet_gardener", "type": "general", "context": "meeting", "value": "yes" },
         "topic": "TALK_MISSION_LIST"
       },
+      {
+        "text": "Tell me about PrepNet's war with the Mycus.",
+        "condition": { "u_has_var": "u_prepnet_mycus_vet", "type": "faction", "context": "prepnet", "value": "yes" },
+        "topic": "TALK_PrepNet_gardener_mycus_war"
+      },
       { "text": "How do I join the phyle?", "topic": "TALK_PrepNet_gardener_ask_membership" },
       { "text": "I'm going on my way now.", "topic": "TALK_DONE" }
     ]
@@ -88,8 +93,61 @@
   {
     "type": "talk_topic",
     "id": "TALK_PrepNet_gardener_ask_membership",
-    "dynamic_line": "This is just an outpost, you'd have to find our main camp and currently we don't want you to.",
-    "responses": [ { "text": "I didn't want to join your club anyway.", "topic": "TALK_PrepNet_gardener_1" } ]
+    "dynamic_line": {
+      "u_has_var": "u_prepnet_mycus_vet",
+      "type": "faction",
+      "context": "prepnet",
+      "value": "yes",
+      "yes": "After what you did to that spore tower, the council vouched for you.  Our quartermaster has brought bionic and anti-fungal stock to this orchard for you, and your crypto coin is good with our caravans.",
+      "no": "This is just an outpost, you'd have to find our main camp and currently we don't want you to."
+    },
+    "responses": [ { "text": "Good to know.", "topic": "TALK_PrepNet_gardener_1" } ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_PrepNet_gardener_mycus_war",
+    "dynamic_line": "Zombies we can fence out, and raiders break on our cyber-mastiffs.  The Mycus steals the soil itself.  Every orchard we lose means a phyle bunker starves next winter, so whenever a fungal spire breaks ground—even one boxed in by old corporate tripods—we burn it down.",
+    "responses": [ { "text": "I'll keep burning them back.", "topic": "TALK_PrepNet_gardener_1" } ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_PrepNet_quartermaster_1",
+    "dynamic_line": {
+      "u_has_var": "u_prepnet_mycus_hero",
+      "type": "faction",
+      "context": "prepnet",
+      "value": "yes",
+      "yes": "Word of that spore queen's death beat you back to the orchard.  Best stock in the caravan is yours—just name your price in crypto coin.",
+      "no": "PrepNet Logistics.  The gardener vouched for you after that tower raid, so the council authorized bionic and anti-fungal requisitions here.  Got crypto coin to spend?"
+    },
+    "responses": [
+      { "text": "Let's see your bionic and anti-fungal stock.", "effect": "start_trade", "topic": "TALK_PrepNet_quartermaster_1" },
+      { "text": "When does the next caravan restock you?", "topic": "TALK_PrepNet_quartermaster_restock" },
+      { "text": "What gear do you recommend against the Mycus?", "topic": "TALK_PrepNet_quartermaster_gear" },
+      { "text": "How is the war against the Mycus going?", "topic": "TALK_PrepNet_quartermaster_war" },
+      { "text": "I'll catch you later.", "topic": "TALK_DONE" }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_PrepNet_quartermaster_restock",
+    "dynamic_line": "Caravans cycle fresh CBMs and fungicide canisters through here every <interval>.",
+    "responses": [ { "text": "Thanks.", "topic": "TALK_PrepNet_quartermaster_1" }, { "text": "See you then.", "topic": "TALK_DONE" } ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_PrepNet_quartermaster_gear",
+    "dynamic_line": "Sealed filtration or a bionic purifier so you don't breathe spores, antifungal tablets as backup, and fungicide bombs to clear a tower's perimeter before you charge in.",
+    "responses": [
+      { "text": "Show me what you've got for sale.", "effect": "start_trade", "topic": "TALK_PrepNet_quartermaster_1" },
+      { "text": "Good advice.", "topic": "TALK_PrepNet_quartermaster_1" }
+    ]
+  },
+  {
+    "type": "talk_topic",
+    "id": "TALK_PrepNet_quartermaster_war",
+    "dynamic_line": "Better now that someone finally cracked that sieged tower.  Old corporate security tripods were keeping the spires bottled up in a few sectors, but once their batteries fail the fungus floods out unless we torch it first.",
+    "responses": [ { "text": "Let's talk about something else.", "topic": "TALK_PrepNet_quartermaster_1" } ]
   },
   {
     "type": "talk_topic",
@@ -219,6 +277,7 @@
     "item": "burnt_out_bionic",
     "count": 5,
     "origins": [ "ORIGIN_SECONDARY" ],
+    "followup": "MISSION_PrepNet_gardener_MYCUS_5",
     "dialogue": {
       "describe": "We have the ability to manufacture CBMs but lack resources.",
       "offer": "If you can bring me burnt out CBMs we can recycle them into new ones.",
@@ -231,5 +290,115 @@
       "failure": "Don't worry about it, it's not that important."
     },
     "end": { "effect": [ { "u_buy_item": "crypto_coin", "count": 12 } ] }
+  },
+  {
+    "id": "MISSION_PrepNet_gardener_MYCUS_5",
+    "type": "mission_definition",
+    "name": "Mycus War: Recon the Sieged Tower",
+    "description": "Reach the sieged fungal tower marked on your map to confirm the Mycus perimeter, then report back to the PrepNet gardener.",
+    "goal": "MGOAL_GO_TO_TYPE",
+    "destination": "sieged_fungal_tower",
+    "difficulty": 5,
+    "value": 0,
+    "origins": [ "ORIGIN_SECONDARY" ],
+    "has_generic_rewards": false,
+    "followup": "MISSION_PrepNet_gardener_MYCUS_6",
+    "dialogue": {
+      "describe": "Scouts spotted a fungal tower along our caravan corridor, held in check only by rogue corporate tripods.  Recon the site so we can plan an assault.",
+      "offer": "You've earned the council's attention, and we have a real fight on our hands.  PrepNet has been at war with the Mycus since the first bloom.  Scouts spotted a sieged fungal tower pinning down one of our supply routes.  Reach the perimeter, confirm the tower's position, and report back so we can issue you fungicide bombs.",
+      "accepted": "Watch the horizon for rogue corporate tripods—they're still shelling the fungaloids around that spire.",
+      "rejected": "Nobody blames you for hesitating around the Mycus.  Come back when you're geared up.",
+      "advice": "Wear a sealed mask or gas mask, bring antifungals, and stay out of the tripods' firing lanes while you scout the edge of the tower.",
+      "inquire": "Have you reached that sieged fungal tower yet?",
+      "success": "Confirmed—it's a full spire with corporate tripods boxing it in.  Here's your recon pay in crypto coin plus two fungicide bombs.  Talk to me again when you're ready to burn that tower down.",
+      "success_lie": "Our relay map shows you haven't set foot on the perimeter yet.",
+      "failure": "We'll have to reroute the caravan until someone scouts that spire."
+    },
+    "start": {
+      "assign_mission_target": {
+        "om_terrain": "sieged_fungal_tower",
+        "om_special": "Sieged Tower",
+        "reveal_radius": 3,
+        "random": true,
+        "search_range": 180
+      }
+    },
+    "end": {
+      "opinion": { "trust": 2, "value": 2 },
+      "effect": [
+        { "u_buy_item": "crypto_coin", "count": 15 },
+        { "u_buy_item": "fungicidalbomb", "count": 2 }
+      ]
+    }
+  },
+  {
+    "id": "MISSION_PrepNet_gardener_MYCUS_6",
+    "type": "mission_definition",
+    "name": "Mycus War: Burn the Spore Spire",
+    "description": "Destroy a fungal tower to push back the Mycus bloom, then report back to the PrepNet gardener.",
+    "goal": "MGOAL_KILL_MONSTER_TYPE",
+    "monster_type": "mon_fungaloid_tower",
+    "monster_kill_goal": 1,
+    "difficulty": 7,
+    "value": 0,
+    "origins": [ "ORIGIN_SECONDARY" ],
+    "has_generic_rewards": false,
+    "followup": "MISSION_PrepNet_gardener_MYCUS_7",
+    "dialogue": {
+      "describe": "Now that we know where the sieged tower stands, destroy a fungal tower before its spores swallow the orchards.",
+      "offer": "You've seen the spire with your own eyes.  Go back in, destroy that fungal tower, and I'll have our quartermaster bring high-grade bionic and anti-fungal gear straight to this orchard.",
+      "accepted": "Good hunting.  Use those fungicide bombs and let the corporate tripods draw fire if you can.",
+      "rejected": "Take your time preparing—nobody walks into a fungal spire lightly.",
+      "advice": "Wear a sealed mask or gas mask, bring antifungals, and hit the tower with fire or fungicide bombs.",
+      "inquire": "Is that fungal tower ash yet?",
+      "success": "Outstanding work.  The spore counts are already dropping.  Here's your pay in crypto coin plus one of our bionic power distribution mods—and our quartermaster has just arrived at the orchard to open PrepNet's real trade stock to you.",
+      "success_lie": "Our spore sensors say that tower is still broadcasting.",
+      "failure": "We'll have to pull the caravan back until someone burns that spire out."
+    },
+    "end": {
+      "opinion": { "trust": 3, "value": 3 },
+      "effect": [
+        { "u_buy_item": "crypto_coin", "count": 25 },
+        { "u_buy_item": "afs_bionic_power_mod", "count": 1 },
+        { "u_add_var": "u_prepnet_mycus_vet", "type": "faction", "context": "prepnet", "value": "yes" }
+      ],
+      "update_mapgen": {
+        "om_terrain": "prepnet_orchard",
+        "place_npcs": [ { "class": "prepnet_quartermaster", "x": 11, "y": 9 } ]
+      }
+    }
+  },
+  {
+    "id": "MISSION_PrepNet_gardener_MYCUS_7",
+    "type": "mission_definition",
+    "name": "Mycus War: Sever the Spore Queen",
+    "description": "Hunt down and kill a fungaloid queen directing the Mycus offensive, then report back to the PrepNet gardener.",
+    "goal": "MGOAL_KILL_MONSTER_TYPE",
+    "monster_type": "mon_fungaloid_queen",
+    "monster_kill_goal": 1,
+    "difficulty": 9,
+    "value": 0,
+    "origins": [ "ORIGIN_SECONDARY" ],
+    "has_generic_rewards": false,
+    "dialogue": {
+      "describe": "Our scouts traced the local Mycus push to a fungaloid queen entrenched near the sieged tower.  Eliminate her to break the bloom.",
+      "offer": "Cutting down a spire buys us weeks, not years.  Caravan scouts confirmed a fungaloid queen is seeding new blooms at the sieged tower.  If you can kill a fungaloid queen, the council authorized a full wartime bounty in crypto coin and military-grade bionic storage.",
+      "accepted": "Check in with our quartermaster if you need fungicide or filtration gear before you head out.  Good luck.",
+      "rejected": "She's a nightmare even for a full phyle squad.  Let me know if you decide to take the contract.",
+      "advice": "Kill the queen fast before she converts the surrounding ground into a forest of fungal tendrils.  Bring incendiary weapons or fungicide bombs.",
+      "inquire": "Any luck putting down that fungaloid queen?",
+      "success": "You actually pulled it off!  With the queen dead, this whole corridor can breathe again.  Here's the council's bounty—forty crypto coins, fresh fungicide bombs, and a Mk. II bionic power storage unit.",
+      "success_lie": "Scouts are still spotting fresh tendrils spreading from that ridge.",
+      "failure": "We'll keep holding the orchard fence as long as we can."
+    },
+    "end": {
+      "opinion": { "trust": 4, "value": 4 },
+      "effect": [
+        { "u_buy_item": "crypto_coin", "count": 40 },
+        { "u_buy_item": "fungicidalbomb", "count": 4 },
+        { "u_buy_item": "bio_power_storage_mkII", "count": 1 },
+        { "u_add_var": "u_prepnet_mycus_hero", "type": "faction", "context": "prepnet", "value": "yes" }
+      ]
+    }
   }
 ]
