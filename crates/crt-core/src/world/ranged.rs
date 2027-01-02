@@ -485,6 +485,9 @@ impl World<'_> {
         let weapon_id = self.firing_weapon_id().ok_or(Outcome::NoGun)?;
         if weapon_id != 0 {
             if let Some(aux) = self.selected_auxiliary(weapon_id) {
+                if self.fire_twohand_blocked(aux.kind) {
+                    return Err(Outcome::HandsBusy);
+                }
                 let ammo = aux.ammo.ok_or(Outcome::NoAmmo)?;
                 if aux.rounds == 0 {
                     return Err(Outcome::NoAmmo);
@@ -547,11 +550,7 @@ impl World<'_> {
         if profile.strength < required {
             return Err(Outcome::TooWeak);
         }
-        if self.hands_restricted()
-            && self
-                .item_definition(current.weapon)
-                .is_some_and(|d| d.flags.contains("FIRE_TWOHAND"))
-        {
+        if self.fire_twohand_blocked(current.weapon) {
             return Err(Outcome::HandsBusy);
         }
         if weapon_id != 0
@@ -662,6 +661,16 @@ impl World<'_> {
             dispersion,
             skill: self.skill(&gun.skill),
         })
+    }
+
+    /// BN `src/ranged.cpp:4614-4619`: firing a `FIRE_TWOHAND` weapon requires
+    /// two working arms and no `RESTRICT_HANDS` gear.
+    fn fire_twohand_blocked(&self, weapon: Item) -> bool {
+        (self.hands_restricted()
+            || self.in_wave(gates::COMBAT_FIRE_TWOHAND_ARMS) && self.working_arms() < 2)
+            && self
+                .item_definition(weapon)
+                .is_some_and(|d| d.flags.contains("FIRE_TWOHAND"))
     }
 
     /// The spread of a gun that the survivor fires, with `recoil` for all
@@ -973,5 +982,141 @@ mod recoil_bits {
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
         Ok(f64::from_bits(u64::deserialize(deserializer)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Cell, Map, Survivor, Wave, ZombieStats};
+
+    const TARGET: Point = Point { x: 6, y: 3 };
+
+    fn ranged_world(wave: Wave, items: &[&str]) -> World<'static> {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(data, 12, 7, vec![floor; 84]),
+            Point { x: 1, y: 3 },
+        )
+        .unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor {
+            strength: 12,
+            ..Survivor::new(data)
+        })
+        .unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.seed_combat(42);
+        for item in items {
+            w.give_starting_item(data.item_kind(item).unwrap()).unwrap();
+        }
+        w.wield_starting_item(1).unwrap();
+        w.spawn_zombie(
+            TARGET,
+            ZombieStats {
+                hp: 500,
+                speed: 1,
+                vision_night: 1,
+                melee_dice: 1,
+                melee_dice_sides: 1,
+                attack_cost: 100,
+            },
+        )
+        .unwrap();
+        w
+    }
+
+    /// BN `src/ranged.cpp:4614-4619`: firing or aiming a `FIRE_TWOHAND` weapon
+    /// (`longbow`) requires two working arms; fracturing an arm or dropping it
+    /// to `<= max_hp / 8` refuses preview, aim, aimed shot, and fire with
+    /// `Outcome::HandsBusy` without spending moves or arrows.
+    #[test]
+    fn fire_twohand_requires_two_working_arms() {
+        let mut healthy = ranged_world(Wave::CURRENT, &["longbow", "arrow_wood", "arrow_wood"]);
+        assert_eq!(healthy.working_arms(), 2);
+        assert!(healthy.shot_preview(TARGET).is_ok());
+        assert_eq!(healthy.apply(Action::Aim(TARGET)), Outcome::Aimed);
+        assert_eq!(healthy.apply(Action::Shoot(TARGET)), Outcome::Fired);
+
+        // One fractured arm leaves working_arms() == 1 and must block preview/aim/fire.
+        let mut fractured = ranged_world(Wave::CURRENT, &["longbow", "arrow_wood"]);
+        let max_hp = fractured.injuries().unwrap().part(BodyPart::ArmL).max_hp;
+        fractured.injure(BodyPart::ArmL, max_hp).unwrap();
+        assert_eq!(fractured.working_arms(), 1);
+        let arrow = data().item_kind("arrow_wood").unwrap();
+        let before_arrows = fractured.count(arrow);
+        let before_moves = fractured.elapsed_moves();
+        assert_eq!(fractured.shot_preview(TARGET), Err(Outcome::HandsBusy));
+        assert_eq!(fractured.apply(Action::Aim(TARGET)), Outcome::HandsBusy);
+        assert_eq!(
+            fractured.apply(Action::AimedShot {
+                target: TARGET,
+                aim: ShotAim::Regular,
+            }),
+            Outcome::HandsBusy
+        );
+        assert_eq!(fractured.apply(Action::Shoot(TARGET)), Outcome::HandsBusy);
+        assert_eq!(fractured.elapsed_moves(), before_moves);
+        assert_eq!(fractured.count(arrow), before_arrows);
+
+        // Arm disabled at the 1/8 HP threshold without fracture must also block.
+        let mut threshold = ranged_world(Wave::CURRENT, &["longbow", "arrow_wood"]);
+        let arm_max = threshold.injuries().unwrap().part(BodyPart::ArmR).max_hp;
+        threshold
+            .injure(BodyPart::ArmR, arm_max - arm_max / 8 - 1)
+            .unwrap();
+        assert_eq!(threshold.working_arms(), 2);
+        assert!(threshold.shot_preview(TARGET).is_ok());
+        threshold.injure(BodyPart::ArmR, 1).unwrap();
+        assert_eq!(threshold.working_arms(), 1);
+        assert_eq!(threshold.shot_preview(TARGET), Err(Outcome::HandsBusy));
+        assert_eq!(threshold.apply(Action::Shoot(TARGET)), Outcome::HandsBusy);
+    }
+
+    /// Non-`FIRE_TWOHAND` firearms (`glock_19`) remain aimable and fireable
+    /// with one working arm.
+    #[test]
+    fn one_handed_firearm_still_fires_with_one_working_arm() {
+        let mut w = ranged_world(Wave::CURRENT, &["glock_19", "glockmag", "9mm"]);
+        assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+        let max_hp = w.injuries().unwrap().part(BodyPart::ArmL).max_hp;
+        w.injure(BodyPart::ArmL, max_hp).unwrap();
+        assert_eq!(w.working_arms(), 1);
+        assert!(w.shot_preview(TARGET).is_ok());
+        assert_eq!(w.apply(Action::Aim(TARGET)), Outcome::Aimed);
+        assert_eq!(w.apply(Action::Shoot(TARGET)), Outcome::Fired);
+    }
+
+    /// Saves from releases prior to `COMBAT_FIRE_TWOHAND_ARMS` preserve legacy
+    /// replay behavior for broken-arm `FIRE_TWOHAND` shots while still honoring
+    /// `RESTRICT_HANDS`.
+    #[test]
+    fn legacy_wave_keeps_fire_twohand_replay_compatibility() {
+        let legacy = Wave::of_release("0.284.0").unwrap();
+        let mut w = ranged_world(
+            legacy,
+            &["longbow", "arrow_wood", "arrow_wood", "shield_wooden"],
+        );
+        let max_hp = w.injuries().unwrap().part(BodyPart::ArmL).max_hp;
+        w.injure(BodyPart::ArmL, max_hp).unwrap();
+        assert_eq!(w.working_arms(), 1);
+        assert!(w.shot_preview(TARGET).is_ok());
+        assert_eq!(w.apply(Action::Shoot(TARGET)), Outcome::Fired);
+        let shield = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "shield_wooden")
+            .unwrap()
+            .id;
+        assert_eq!(
+            w.apply(Action::ToggleInstance(shield)),
+            Outcome::Worn(data().item_kind("shield_wooden").unwrap())
+        );
+        assert_eq!(w.shot_preview(TARGET), Err(Outcome::HandsBusy));
     }
 }
