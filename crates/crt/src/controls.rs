@@ -1445,6 +1445,16 @@ impl<'a> Session<'a> {
         if let Some(row) = self.sleep_shortcut(key) {
             return self.pick(sleep::PANEL.id, row, '.');
         }
+        // Wait menu shortcuts are case-sensitive (`w` vs `W`) and take
+        // precedence over cursor movement (`w`, `k`).
+        if self.panel().is_some_and(|p| p.id == rest::WAIT.id) {
+            if let Some(row) = self.panel_shortcut(key) {
+                return self.pick(rest::WAIT.id, row.id, '.');
+            }
+            if key.is_ascii_uppercase() {
+                bail!("no such action in this list");
+            }
+        }
         // K tracks the vehicle. Lowercase k still moves the selection up.
         if key == 'K' && self.panel().is_some_and(|p| p.id == vehicles::CONTROLS.id) {
             return self.panel_key(key);

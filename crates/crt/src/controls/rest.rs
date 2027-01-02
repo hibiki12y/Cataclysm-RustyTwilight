@@ -8,7 +8,7 @@
 //! enemy in sight ends these two waits, and so does one that comes close.
 
 mod wait;
-pub(super) use wait::WAIT;
+pub(crate) use wait::WAIT;
 
 use std::collections::{BTreeMap, BTreeSet};
 

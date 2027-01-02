@@ -762,3 +762,229 @@ fn a_disturbed_craft_reopens_from_a_save() {
     }
     assert_same(&back, &game, "resumed");
 }
+
+/// What: wait and alarm menu rows expose `row.shortcut` and accept their
+/// displayed hotkeys directly via `Input::Char`, case-sensitively, while
+/// keeping `Input::Up`/`Input::Down` as cursor movement.
+/// Why: #574 reported that every displayed hotkey in `wait` was dead (`w`/`k`
+/// captured by cursor-up, `a`/`1`/`c`/`d`/`n`/`m` rejected, `W` folded to `w`).
+/// How: exercise the clock, wait (including breath `'w'` and weather `'W'`),
+/// and alarm pages through `Table::press` in EN and KO, plus filter and
+/// editor isolation.
+#[test]
+fn wait_and_alarm_hotkeys_dispatch_shortcuts_and_preserve_arrows() {
+    let assert_shortcuts = |game: &Session, expected: &str| {
+        for lang in [Language::En, Language::Ko] {
+            let list = current(game, lang).unwrap();
+            let got: String = list.rows.iter().filter_map(|row| row.shortcut).collect();
+            assert_eq!(got, expected, "{lang:?}");
+            for row in &list.rows {
+                assert_eq!(
+                    row.shortcut.map(|ch| ch.to_string()).as_deref(),
+                    Some(row.cells[0].as_str()),
+                    "{lang:?} row {}",
+                    row.id
+                );
+            }
+        }
+    };
+
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    assert_shortcuts(&game, "wa");
+
+    // Uppercase `W` must not fold to `w` on the alarm-clock prompt.
+    let _ = table.send(
+        Command::Press {
+            key: Input::Char('W'),
+        },
+        &mut game,
+    );
+    assert_eq!(keys(&game), "wa");
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+
+    // Lowercase `w` opens the wait durations page instead of moving cursor up.
+    table.press(Input::Char('w'), &mut game);
+    assert_shortcuts(&game, "123456cdnkmW");
+
+    // Physical Up/Down must move the highlight without triggering `k`.
+    let rows = current(&game, Language::En).unwrap().rows;
+    let first_id = rows[0].id;
+    let second_id = rows[1].id;
+    assert_eq!(
+        rows.iter().find(|r| r.selected).map(|r| r.id),
+        Some(first_id)
+    );
+    table.press(Input::Down, &mut game);
+    assert_eq!(game.panel().unwrap().row, Some(second_id));
+    table.press(Input::Up, &mut game);
+    assert_eq!(game.panel().unwrap().row, Some(first_id));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(game.panel().unwrap().id, WAIT.id);
+
+    // Verify `panel_shortcut` maps every displayed shortcut to its exact row ID,
+    // and dispatch representative hotkeys (`1`, `2`, `k`, `W`) via `Table::press`.
+    let expected_waits: Vec<_> = entries(&game, WAIT_TIMES, Language::En)
+        .into_iter()
+        .filter_map(|entry| {
+            let key = entry.row.shortcut?;
+            assert_eq!(game.panel_shortcut(key).map(|r| r.id), Some(entry.row.id));
+            if let Choice::Wait(_, moves) = entry.choice {
+                Some((key, moves))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        expected_waits.iter().map(|&(k, _)| k).collect::<String>(),
+        "123456dnkmW"
+    );
+    for key in ['1', '2', 'k', 'W'] {
+        let (row_id, moves) = expected_waits
+            .iter()
+            .find_map(|&(k, m)| (k == key).then_some(((WAIT_TIMES << 8) | u64::from(k), m)))
+            .unwrap();
+        let mut copy = reload(&game);
+        let mut copy_table = Table::new(&copy);
+        copy_table.press(Input::Char(key), &mut copy);
+        assert_eq!(copy.mode, Mode::Move, "hotkey {key:?}");
+        assert_eq!(
+            copy.commands(),
+            format!("{{wait:{row_id}:.}}"),
+            "hotkey {key:?}"
+        );
+        if key == 'W' {
+            assert!(copy.mission.world.elapsed_moves() > 0, "hotkey {key:?}");
+        } else {
+            assert_eq!(
+                copy.mission.world.elapsed_moves(),
+                u64::from(moves),
+                "hotkey {key:?}"
+            );
+            assert_same(&copy, &replayed(&copy), key);
+        }
+    }
+
+    // `c` opens custom input and all shortcut letters remain literal text.
+    let mut custom = reload(&game);
+    let mut custom_table = Table::new(&custom);
+    custom_table.press(Input::Char('c'), &mut custom);
+    assert!(custom.editing());
+    for ch in "wak1W".chars() {
+        custom_table.press(Input::Char(ch), &mut custom);
+    }
+    assert_eq!(custom.text_field().unwrap().text, "wak1W");
+    custom_table.press(Input::Esc, &mut custom);
+    assert!(!custom.editing());
+    assert_eq!(keys(&custom), "123456cdnkmW");
+
+    // Alarm clock `a`, digits `0`-`9`, diurnal hotkeys, and cancel `x`.
+    let mut alarm_game = shelter();
+    let mut alarm_table = Table::new(&alarm_game);
+    open(&mut alarm_table, &mut alarm_game);
+    alarm_table.press(Input::Char('a'), &mut alarm_game);
+    assert_shortcuts(&alarm_game, "0123456789dnkm");
+    for key in "0123456789dnkm".chars() {
+        let mut copy = reload(&alarm_game);
+        Table::new(&copy).press(Input::Char(key), &mut copy);
+        assert_eq!(copy.mode, Mode::Move, "alarm {key:?}");
+        assert!(copy.mission.world.alarm_at().is_some(), "alarm {key:?}");
+        assert_eq!(copy.mission.world.elapsed_moves(), 0, "alarm {key:?}");
+    }
+    alarm_table.press(Input::Char('0'), &mut alarm_game);
+    assert_eq!(alarm_game.mode, Mode::Move);
+    assert_eq!(
+        alarm_game.mission.world.until_alarm(),
+        Some(u64::from(30 * MINUTE))
+    );
+    open(&mut alarm_table, &mut alarm_game);
+    alarm_table.press(Input::Char('a'), &mut alarm_game);
+    assert_shortcuts(&alarm_game, "0123456789dnkmx");
+    let mut dusk_alarm = reload(&alarm_game);
+    Table::new(&dusk_alarm).press(Input::Char('k'), &mut dusk_alarm);
+    assert_eq!(dusk_alarm.mode, Mode::Move);
+    assert!(dusk_alarm.mission.world.alarm_at().is_some());
+    assert_same(&dusk_alarm, &replayed(&dusk_alarm), "alarm k");
+    alarm_table.press(Input::Char('x'), &mut alarm_game);
+    assert_eq!(alarm_game.mode, Mode::Move);
+    assert_eq!(alarm_game.mission.world.alarm_at(), None);
+    assert_same(&alarm_game, &replayed(&alarm_game), "alarm x");
+
+    // Hidden rows under an active filter cannot fire; visible rows still do.
+    let mut filtered = reload(&game);
+    let mut filtered_table = Table::new(&filtered);
+    filtered_table.press(Input::Char('/'), &mut filtered);
+    for ch in "wak1W".chars() {
+        filtered_table.press(Input::Char(ch), &mut filtered);
+    }
+    assert_eq!(filtered.panel().unwrap().filter, "wak1W");
+    filtered_table.press(Input::Esc, &mut filtered);
+    filtered_table.press(Input::Char('/'), &mut filtered);
+    for ch in "5 min".chars() {
+        filtered_table.press(Input::Char(ch), &mut filtered);
+    }
+    filtered_table.press(Input::Enter, &mut filtered);
+    assert_eq!(keys(&filtered), "1");
+    let _ = filtered_table.send(
+        Command::Press {
+            key: Input::Char('2'),
+        },
+        &mut filtered,
+    );
+    filtered_table.press(Input::Char('k'), &mut filtered);
+    let _ = filtered_table.send(
+        Command::Press {
+            key: Input::Char('W'),
+        },
+        &mut filtered,
+    );
+    assert_eq!(filtered.mission.world.elapsed_moves(), 0);
+    filtered_table.press(Input::Char('1'), &mut filtered);
+    assert_eq!(filtered.mode, Mode::Move);
+    assert_eq!(
+        filtered.mission.world.elapsed_moves(),
+        u64::from(5 * MINUTE)
+    );
+
+    // Filtered-empty list leaves Up harmless.
+    let mut empty = reload(&game);
+    let mut empty_table = Table::new(&empty);
+    empty_table.press(Input::Char('/'), &mut empty);
+    for ch in "zzzz".chars() {
+        empty_table.press(Input::Char(ch), &mut empty);
+    }
+    empty_table.press(Input::Enter, &mut empty);
+    assert!(keys(&empty).is_empty());
+    let _ = empty_table.send(Command::Press { key: Input::Up }, &mut empty);
+    assert_eq!(empty.mission.world.elapsed_moves(), 0);
+
+    // Breath wait `w` triggers on WAIT_TIMES when stamina is below max.
+    let mut tired = shelter();
+    tired.open_panel("movement-mode").unwrap();
+    tired.pick("movement-mode", 1, '.').unwrap();
+    let mut tired_table = Table::new(&tired);
+    let start = tired.mission.world.player();
+    for _ in 0..8 {
+        if tired.wait_moves(BREATH).is_some() {
+            break;
+        }
+        let here = tired.mission.world.player();
+        let next = if here == start { '6' } else { '4' };
+        let _ = tired_table.send(
+            Command::Press {
+                key: Input::Char(next),
+            },
+            &mut tired,
+        );
+    }
+    assert!(tired.wait_moves(BREATH).is_some(), "expected spent stamina");
+    let before = tired.mission.world.elapsed_moves();
+    wait(&mut tired_table, &mut tired);
+    assert_shortcuts(&tired, "w123456cdnkmW");
+    tired_table.press(Input::Char('w'), &mut tired);
+    assert_eq!(tired.mode, Mode::Move);
+    assert!(tired.mission.world.elapsed_moves() > before);
+    assert_same(&tired, &replayed(&tired), "breath w");
+}
