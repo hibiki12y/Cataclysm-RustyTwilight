@@ -360,6 +360,7 @@ impl Pages<'_> {
         }
         let key = |keys: &str| (format!("[{keys}]"), YELLOW);
         let gray = |ko: &str, en: &str| (self.language.text(ko, en).to_owned(), LIGHT_GRAY);
+        let hint_width = right - left - 2;
         let hints = vec![
             key("Shift+Tab/Tab"),
             gray(" = 메인탭 바꾸기  ", " = switch Main-Tab  "),
@@ -372,7 +373,24 @@ impl Pages<'_> {
             key("?"),
             gray(" = 단축키", " = keybindings"),
         ];
-        for (i, line) in wrap(&hints, right - left - 2).iter().take(2).enumerate() {
+        let mut lines = wrap(&hints, hint_width);
+        if lines.len() > 2 {
+            // Keep all five hints intact in two rows at narrow widths such as 56x21.
+            let compact = vec![
+                key("Shift+Tab/Tab"),
+                gray(" = 메인탭  ", " = main tab  "),
+                key("←/→"),
+                gray(" = 목록\n", " = lists\n"),
+                key("</>"),
+                gray(" = 모드탭  ", " = mod tab  "),
+                key("Enter"),
+                gray(" = 활성/비활성  ", " = toggle  "),
+                key("?"),
+                gray(" = 단축키", " = keybindings"),
+            ];
+            lines = wrap(&compact, hint_width);
+        }
+        for (i, line) in lines.iter().take(2).enumerate() {
             canvas.spans((left + 1, below + 1 + i), right, line);
         }
         let mut x = left + 1;
