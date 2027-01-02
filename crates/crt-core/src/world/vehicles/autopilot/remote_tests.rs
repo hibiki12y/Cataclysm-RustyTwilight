@@ -164,3 +164,66 @@ fn bionic_remote_loses_contact_out_of_range() -> Result<()> {
     assert!(!w.vehicle(id).unwrap().engine_on);
     Ok(())
 }
+
+/// What: dropping an active `remotevehcontrol` terminates the remote link,
+/// stops the idle vehicle's engine, avoids draining the ground controller,
+/// and leaves a snapshot that restores cleanly; `tick_vehicle` also cuts the
+/// link if the controller leaves inventory through another path.
+/// Why: issue #615 showed dropping an active `remotevehcontrol` left
+/// `remote: true`, kept draining the ground controller, and produced a save
+/// that failed `--load` with `"missing remote controller item"`.
+/// How: start remote control on `delivery_drone` using a carried
+/// `remotevehcontrol` loaded with a 100-charge `light_battery_cell`, drop it
+/// via `Action::Drop`, verify immediate disconnect + 5-minute wait + snapshot
+/// round-trip, then bypass `place_carried` with `put_unit` and verify
+/// `advance_time` disconnects before draining or saving.
+#[test]
+fn dropping_remote_controller_disconnects_and_keeps_snapshot_loadable() -> Result<()> {
+    let mut w = operator()?;
+    let id = drone(&mut w)?;
+    let remote = w.give_starting_item(w.map.catalog().item_kind("remotevehcontrol").unwrap())?;
+    let cell = w.give_starting_item(w.map.catalog().item_kind("light_battery_cell").unwrap())?;
+    w.set_initial_charge(cell, 100)?;
+    w.load_tool_cell(remote, cell)?;
+    w.start_remote_control(id, remote)?;
+    assert_eq!(w.remote_vehicle(), Some(id));
+    assert!(w.vehicle(id).unwrap().engine_on);
+
+    // Dropping the controller must cut the link at once and keep snapshots valid.
+    assert!(matches!(
+        w.apply(crate::Action::Drop {
+            id: remote,
+            count: 1,
+            position: START,
+        }),
+        crate::Outcome::Dropped(_)
+    ));
+    assert_eq!(w.remote_vehicle(), None);
+    assert!(!w.vehicle(id).unwrap().engine_on);
+    assert_eq!(w.vehicle(id).unwrap().speed, 0);
+    let snap = w.snapshot()?;
+    operator()?.restore_snapshot(&snap, |_| unreachable!())?;
+
+    // Waiting 5 minutes must not drain the dropped controller.
+    w.advance_time(300 * MOVES_PER_TURN)?;
+    assert_eq!(w.power(remote).map(|(_, level)| level), Some(100));
+    let snap = w.snapshot()?;
+    operator()?.restore_snapshot(&snap, |_| unreachable!())?;
+
+    // Defense in depth: if the controller leaves inventory via `put_unit`,
+    // `tick_vehicle` must disconnect it without draining or leaving an unloadable save.
+    assert!(matches!(
+        w.apply(crate::Action::Pickup(remote)),
+        crate::Outcome::PickedUp(_)
+    ));
+    w.start_remote_control(id, remote)?;
+    assert_eq!(w.remote_vehicle(), Some(id));
+    w.put_unit(remote, Some(START));
+    w.advance_time(10 * MOVES_PER_TURN)?;
+    assert_eq!(w.remote_vehicle(), None);
+    assert!(!w.vehicle(id).unwrap().engine_on);
+    assert_eq!(w.power(remote).map(|(_, level)| level), Some(100));
+    let snap = w.snapshot()?;
+    operator()?.restore_snapshot(&snap, |_| unreachable!())?;
+    Ok(())
+}

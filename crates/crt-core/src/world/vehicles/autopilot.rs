@@ -384,7 +384,10 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             ensure!(
                 case.world.bionic_active("bio_remote")
                     && case.world.remote_in_range(case.vehicle, case.data)
-                    && case.vehicle.remote_engine_ready(case.data),
+                    && case
+                        .saved
+                        .whole(case.vehicle)
+                        .remote_engine_ready(case.data),
                 "missing link to remote control implant"
             );
         }
@@ -497,7 +500,10 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
             && world.whole(&v).remote_engine_ready(&data)
             && a.remote_item.map_or_else(
                 || world.bionic_active("bio_remote"),
-                |item| world.power(item).is_some_and(|(_, level)| level > 0),
+                |item| {
+                    world.is_carried_remote(item)
+                        && world.power(item).is_some_and(|(_, level)| level > 0)
+                },
             );
         if !valid_link {
             a.stop_remote();
@@ -1110,6 +1116,24 @@ impl World<'_> {
         }
         *self.vehicle_mut(id) = v;
         Ok(())
+    }
+
+    /// Stop any active remote link backed by physical controller `item`
+    /// (for example, when it is dropped or thrown out of inventory).
+    pub(in crate::world) fn disconnect_remote_item(&mut self, item: u64) {
+        let targets: Vec<u32> = self
+            .vehicles()
+            .filter(|v| {
+                v.systems
+                    .autopilot
+                    .as_ref()
+                    .is_some_and(|a| a.remote && a.remote_item == Some(item))
+            })
+            .map(|v| v.id)
+            .collect();
+        for id in targets {
+            let _ = self.stop_remote_control(id);
+        }
     }
 
     /// Whether Wave 19 patrol autodrive initiation (`gates::VEH_PATROL`) is active.
