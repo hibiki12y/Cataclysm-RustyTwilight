@@ -613,3 +613,4 @@ pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_su
 pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)
 pub const W_QUICK_RELOAD_COST: u16 = OPEN; // #587 quick reload uses gun reload_time and reload skills
 pub const W_SCENARIO_MULTIFLOOR_START: u16 = OPEN; // generic multi-floor start_location lookup in SiteCatalog::scenario_options
+pub const MAGIC_CASTER_BONUS_MOVES: u16 = OPEN; // #642 positive Rite::Moves on caster grants bonus move credit

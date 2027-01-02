@@ -1916,6 +1916,7 @@ impl<'a> World<'a> {
     ) {
         self.note_overburden(load);
         let elapsed = self.thaw(elapsed);
+        let elapsed = self.spend_magic_bonus_moves(elapsed);
         self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);

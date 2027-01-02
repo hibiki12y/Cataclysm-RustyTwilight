@@ -101,9 +101,11 @@ impl World<'_> {
                         }
                         Some(Occupant::Caster) => {
                             // Negative mod_moves spends turns; positive caster credit
-                            // cannot rewind monotonic `elapsed_moves`.
+                            // is banked and spent before advancing monotonic `elapsed_moves`.
                             if power < 0 {
                                 self.advance_time(power.unsigned_abs())?;
+                            } else if power > 0 && self.in_wave(gates::MAGIC_CASTER_BONUS_MOVES) {
+                                self.credit_magic_bonus_moves(power as u32);
                             }
                         }
                         _ => {}
