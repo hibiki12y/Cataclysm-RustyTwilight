@@ -407,6 +407,7 @@ pub const SENSES_MEMORY_RLE: u16 = 27; // delta-RLE save encoding for remembered
 pub const SENSES_VEHICLES: u16 = 18; // cata_tiles::draw_vpart map memory
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
+pub const SM_ADDICTION_SYMPTOMS: u16 = OPEN; // #632 BN addiction withdrawal physical symptoms
 pub const SM_BIONIC_COMBAT: u16 = 3; // M05
 pub const SM_BIONIC_SENSES: u16 = 3; // M05
 pub const SM_BIONIC_SURVIVAL: u16 = 3; // M05

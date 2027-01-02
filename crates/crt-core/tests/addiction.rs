@@ -3,9 +3,10 @@
 //! modifiers, withdrawal stat penalties, snapshot persistence, and wave gating.
 
 use crt_core::{
-    character::CharacterProfile, Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+    character::CharacterProfile, Action, BnSave, Calendar, Catalog, Dose, MapSpec, Point, Survivor,
+    Wave, World,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
 const HERE: Point = Point { x: 1, y: 0 };
@@ -308,5 +309,385 @@ fn a_craving_lasts_for_an_hour() {
         if clock[0] == 3600 {
             assert!(points(&fresh) <= -25, "{}", points(&fresh));
         }
+    }
+}
+
+/// Build an imported BN v30 survivor already in active withdrawal with fixed
+/// seed `42`, full injuries/needs/parasites/ailments/training, and optional
+/// extra player JSON fields (e.g. `pkill`, `stomach`, `traits`, `focus_pool`).
+fn import_withdrawing(kind: &str, intensity: i32, sated: i64, extra: Value) -> World<'static> {
+    let mut player = json!({
+        "name": "Test",
+        "str_max": 8,
+        "dex_max": 8,
+        "int_max": 8,
+        "per_max": 8,
+        "stamina": 10000,
+        "pain": 0,
+        "pkill": 0,
+        "addictions": [{"type": kind, "intensity": intensity, "sated": sated}]
+    });
+    if let (Some(dst), Some(src)) = (player.as_object_mut(), extra.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    let raw = json!({"turn": 43200, "player": player});
+    let save = BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": ["............"], "fill_ter": "t_floor"})).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+    w.seed_combat(42);
+    w.import_bn_save(&save).unwrap();
+    w
+}
+
+/// Checks: opiate withdrawal drains painkiller tolerance above `20 - in`, pins
+/// recovery while `painkiller >= 35`, raises pain up to `in * 2` (unless
+/// `NOPAIN`), lowers `health_target` (clamped at `-200`), triggers `shakes`,
+/// and vomits stomach contents while remaining snapshot-valid.
+#[test]
+fn opiate_withdrawal_drains_painkiller_raises_pain_lowers_health_shakes_and_vomits() {
+    let mut w = import_withdrawing(
+        "opiate",
+        20,
+        -60,
+        json!({"pkill": 40, "thirst": -100, "stomach": {"calories": 500}}),
+    );
+    assert_eq!(w.needs().unwrap().effect_symptoms.unwrap().painkiller, 40);
+    assert_eq!(w.injuries().unwrap().pain(), 0);
+
+    // 5 minutes: natural 300s decay alone would leave painkiller at 39;
+    // opiate tolerance drain every `100 - 4*20 = 20s` brings it well below 35
+    // and starts raising withdrawal pain.
+    w.advance_time(300 * 100).unwrap();
+    let pkill_5m = w.needs().unwrap().effect_symptoms.unwrap().painkiller;
+    assert!(
+        pkill_5m <= 25,
+        "expected opiate tolerance drain to lower painkiller <= 25, got {pkill_5m}"
+    );
+    assert!(
+        w.injuries().unwrap().pain() > 0,
+        "expected opiate withdrawal pain once painkiller dropped below 35"
+    );
+
+    // Advance the rest of 6 hours in 1-minute slices to observe shakes & vomit.
+    let mut saw_shakes = false;
+    let mut max_pain = w.injuries().unwrap().pain();
+    for _ in 0..(6 * 60 - 5) {
+        w.advance_time(60 * 100).unwrap();
+        max_pain = max_pain.max(w.injuries().unwrap().pain());
+        if w.native_modifiers().any(|m| m.id == "shakes") {
+            saw_shakes = true;
+        }
+    }
+    let needs = w.needs().unwrap();
+    let symptoms = needs.effect_symptoms.unwrap();
+    assert_eq!(max_pain, 40, "opiate pain should cap at intensity * 2");
+    assert_eq!(symptoms.painkiller, 0);
+    assert!(
+        (-200..0).contains(&symptoms.health_target),
+        "expected negative clamped health_target, got {}",
+        symptoms.health_target
+    );
+    assert!(saw_shakes, "expected opiate withdrawal shakes within 6h");
+    assert!(
+        needs.infestation.unwrap().last_vomit_turn > 0 && needs.stomach_kcal == 0,
+        "expected opiate withdrawal vomiting to empty stomach and record last_vomit_turn"
+    );
+
+    // Snapshot round-trip validates all mutated needs/ailments/injuries.
+    let saved = w.snapshot().unwrap();
+    let mut fresh = import_withdrawing(
+        "opiate",
+        20,
+        -60,
+        json!({"pkill": 40, "thirst": -100, "stomach": {"calories": 500}}),
+    );
+    fresh
+        .restore_snapshot(&saved, |_| unreachable!("one zone"))
+        .unwrap();
+
+    // NOPAIN suppresses opiate withdrawal pain while keeping health penalty.
+    let mut nopain = import_withdrawing("opiate", 20, -60, json!({"traits": ["NOPAIN"]}));
+    nopain.advance_time(3600 * 100).unwrap();
+    assert_eq!(nopain.injuries().unwrap().pain(), 0);
+    assert!(
+        nopain
+            .needs()
+            .unwrap()
+            .effect_symptoms
+            .unwrap()
+            .health_target
+            < 0
+    );
+}
+
+/// Checks: amphetamine withdrawal lowers `health_target` down to `-in`,
+/// triggers `shakes`, causes 300-move bewilderment delays on normal actions,
+/// inflicts 6-hour `hallu`, and is suppressed while `meth` is active.
+#[test]
+fn amphetamine_withdrawal_causes_health_penalty_shakes_bewilderment_and_hallu() {
+    let mut w = import_withdrawing("amphetamine", 20, -60, json!({}));
+    let mut saw_shakes = false;
+    let mut saw_hallu = false;
+    let mut saw_bewilderment = false;
+    for _ in 0..(6 * 3600) {
+        let before = w.elapsed_moves();
+        w.apply(Action::Wait);
+        if w.elapsed_moves() - before >= 400 {
+            saw_bewilderment = true;
+        }
+        if w.native_modifiers().any(|m| m.id == "shakes") {
+            saw_shakes = true;
+        }
+        if w.native_modifiers().any(|m| m.id == "hallu") {
+            saw_hallu = true;
+        }
+        if saw_shakes && saw_hallu && saw_bewilderment {
+            break;
+        }
+    }
+    let h_target = w.needs().unwrap().effect_symptoms.unwrap().health_target;
+    assert!(
+        (-20..0).contains(&h_target),
+        "expected amphetamine health_target in -20..-1, got {h_target}"
+    );
+    assert!(saw_shakes, "expected amphetamine withdrawal shakes");
+    assert!(saw_hallu, "expected amphetamine withdrawal hallucinations");
+    assert!(
+        saw_bewilderment,
+        "expected amphetamine 300-move bewilderment delay"
+    );
+
+    // Active `meth` suppresses amphetamine withdrawal symptoms.
+    let mut on_meth = import_withdrawing("amphetamine", 20, -60, json!({}));
+    on_meth
+        .take_dose(Dose {
+            id: "meth",
+            seconds: 1800,
+            ..Dose::default()
+        })
+        .unwrap();
+    on_meth.advance_time(600 * 100).unwrap();
+    assert_eq!(
+        on_meth
+            .needs()
+            .unwrap()
+            .effect_symptoms
+            .unwrap()
+            .health_target,
+        0
+    );
+    assert_eq!(on_meth.needs().unwrap().stimulant, 0);
+    assert!(!on_meth.native_modifiers().any(|m| m.id == "shakes"));
+    assert!(!on_meth.native_modifiers().any(|m| m.id == "hallu"));
+}
+
+/// Checks: alcohol and diazepam withdrawal lower `health_target` and cause
+/// 5-minute `shakes`; active `took_antinarcoleptic` (GHB) halves alcohol
+/// craving morale (`-18` vs `-35`) and shortens alcohol shakes to 2 minutes,
+/// while leaving diazepam unchanged.
+#[test]
+fn alcohol_and_diazepam_withdrawal_lower_health_target_shake_and_respect_ghb() {
+    let mut alc = import_withdrawing("alcohol", 20, -60, json!({}));
+    let mut alc_max_shake = 0_u64;
+    for _ in 0..(6 * 60) {
+        alc.advance_time(60 * 100).unwrap();
+        if let Some(m) = alc.native_modifiers().find(|m| m.id == "shakes") {
+            alc_max_shake = alc_max_shake.max(m.remaining_moves);
+        }
+    }
+    assert!(alc.needs().unwrap().effect_symptoms.unwrap().health_target < 0);
+    assert!(
+        alc_max_shake > 120 * 100,
+        "expected 5-minute alcohol shakes, got max remaining {alc_max_shake}"
+    );
+
+    // GHB (`took_antinarcoleptic`) halves alcohol morale penalty and shakes duration.
+    let mut ghb = import_withdrawing("alcohol", 20, -60, json!({}));
+    ghb.take_dose(Dose {
+        id: "took_antinarcoleptic",
+        seconds: 12 * 3600,
+        ..Dose::default()
+    })
+    .unwrap();
+    let mut first_craving = None;
+    let mut ghb_shake_moves = None;
+    for _ in 0..(12 * 3600) {
+        ghb.advance_time(100).unwrap();
+        if first_craving.is_none() {
+            if let Some(s) = ghb
+                .training()
+                .unwrap()
+                .morale_sources()
+                .iter()
+                .find(|s| s.kind == "morale_craving_alcohol")
+            {
+                first_craving = Some(s.points);
+            }
+        }
+        if ghb_shake_moves.is_none() {
+            if let Some(m) = ghb.native_modifiers().find(|m| m.id == "shakes") {
+                ghb_shake_moves = Some(m.remaining_moves);
+            }
+        }
+        if first_craving.is_some() && ghb_shake_moves.is_some() {
+            break;
+        }
+    }
+    assert_eq!(first_craving, Some(-18), "GHB should halve alcohol craving");
+    assert_eq!(
+        ghb_shake_moves,
+        Some(120 * 100),
+        "GHB should reduce alcohol shakes to 2 minutes"
+    );
+
+    // Diazepam is not mitigated by GHB.
+    let mut diaz = import_withdrawing("diazepam", 20, -60, json!({}));
+    diaz.take_dose(Dose {
+        id: "took_antinarcoleptic",
+        seconds: 12 * 3600,
+        ..Dose::default()
+    })
+    .unwrap();
+    let mut diaz_craving = None;
+    let mut diaz_shake = None;
+    for _ in 0..(6 * 3600) {
+        diaz.advance_time(100).unwrap();
+        if diaz_craving.is_none() {
+            if let Some(s) = diaz
+                .training()
+                .unwrap()
+                .morale_sources()
+                .iter()
+                .find(|s| s.kind == "morale_craving_diazepam")
+            {
+                diaz_craving = Some(s.points);
+            }
+        }
+        if diaz_shake.is_none() {
+            if let Some(m) = diaz.native_modifiers().find(|m| m.id == "shakes") {
+                diaz_shake = Some(m.remaining_moves);
+            }
+        }
+        if diaz_craving.is_some() && diaz_shake.is_some() {
+            break;
+        }
+    }
+    assert_eq!(diaz_craving, Some(-35));
+    assert_eq!(diaz_shake, Some(300 * 100));
+    diaz.advance_time(3 * 3600 * 100).unwrap();
+    assert!(diaz.needs().unwrap().effect_symptoms.unwrap().health_target < 0);
+}
+
+/// Checks: crack/cocaine trigger `-3` stim bursts down to `-150`, nicotine adds
+/// fatigue, caffeine triggers 2-minute `shakes`, `MUT_JUNKIE` intensifies
+/// mutagen cravings and drains focus, and marloss cravings drain focus.
+#[test]
+fn crack_cocaine_nicotine_caffeine_mutagen_and_marloss_physical_withdrawal() {
+    for kind in ["crack", "cocaine"] {
+        let mut w = import_withdrawing(kind, 20, -60, json!({}));
+        w.advance_time(2 * 3600 * 100).unwrap();
+        let stim = w.needs().unwrap().stimulant;
+        assert!(
+            (-200..=-150).contains(&stim),
+            "expected {kind} -3 stim bursts down to -150, got {stim}"
+        );
+    }
+
+    // Nicotine adds fatigue during withdrawal cravings compared to a baseline survivor.
+    let mut nic = import_withdrawing("nicotine", 20, -60, json!({}));
+    let mut baseline = import_withdrawing("nicotine", 1, 100_000, json!({}));
+    nic.advance_time(6 * 3600 * 100).unwrap();
+    baseline.advance_time(6 * 3600 * 100).unwrap();
+    assert!(
+        nic.needs().unwrap().fatigue > baseline.needs().unwrap().fatigue,
+        "expected nicotine withdrawal fatigue ({}) > baseline ({})",
+        nic.needs().unwrap().fatigue,
+        baseline.needs().unwrap().fatigue
+    );
+
+    // Caffeine triggers 2-minute shakes on severe withdrawal.
+    let mut caf = import_withdrawing("caffeine", 20, -60, json!({}));
+    let mut caf_shakes = None;
+    for _ in 0..(24 * 60) {
+        caf.advance_time(60 * 100).unwrap();
+        if let Some(m) = caf.native_modifiers().find(|m| m.id == "shakes") {
+            caf_shakes = Some(m.remaining_moves);
+            break;
+        }
+    }
+    assert!(
+        caf_shakes.is_some_and(|m| (1..=120 * 100).contains(&m)),
+        "expected caffeine withdrawal shakes (<= 120s), got {caf_shakes:?}"
+    );
+
+    // MUT_JUNKIE applies stronger mutagen cravings (-20/-200) and drains focus.
+    let mut junkie = import_withdrawing(
+        "mutagen",
+        20,
+        -60,
+        json!({"traits": ["MUT_JUNKIE"], "focus_pool": 100}),
+    );
+    let mut saw_focus_drop = false;
+    for _ in 0..3600 {
+        let before = junkie.training().unwrap().focus;
+        junkie.advance_time(100).unwrap();
+        let after = junkie.training().unwrap().focus;
+        if before.saturating_sub(after) >= 15 {
+            saw_focus_drop = true;
+            break;
+        }
+    }
+    let morale = junkie
+        .training()
+        .unwrap()
+        .morale_sources()
+        .iter()
+        .find(|s| s.kind == "morale_craving_mutagen")
+        .map_or(0, |s| s.points);
+    assert!(
+        morale < -50,
+        "expected MUT_JUNKIE craving below plain -50 cap, got {morale}"
+    );
+    assert!(saw_focus_drop, "expected MUT_JUNKIE mutagen focus drain");
+
+    // Marloss withdrawal drains focus when craving triggers above 40 focus.
+    let mut marloss = import_withdrawing("marloss_r", 20, -60, json!({"focus_pool": 100}));
+    let mut saw_marloss_focus = false;
+    for _ in 0..3600 {
+        let before = marloss.training().unwrap().focus;
+        marloss.advance_time(100).unwrap();
+        let after = marloss.training().unwrap().focus;
+        if before.saturating_sub(after) >= 15 {
+            saw_marloss_focus = true;
+            break;
+        }
+    }
+    assert!(saw_marloss_focus, "expected marloss withdrawal focus drain");
+}
+
+/// Checks: pre-wave-78 (`0.284.0`) saves preserve legacy addiction withdrawal
+/// behavior (no pain, health-target, or crack stim-burst changes) so older
+/// checkpoint replays stay deterministic on upgrade.
+#[test]
+fn pre_gate_0_284_0_save_keeps_legacy_addiction_withdrawal() {
+    let old_wave = Wave::of_release("0.284.0").unwrap();
+    for kind in ["opiate", "crack"] {
+        let mut w = world(old_wave);
+        w.enable_injuries().unwrap();
+        for _ in 0..40 {
+            w.add_addiction(kind, 101);
+        }
+        let sated = w.addictions().unwrap()[kind].sated_secs as u32;
+        w.advance_time((sated + 3600) * 100).unwrap();
+        assert_eq!(w.injuries().unwrap().pain(), 0, "{kind} legacy pain");
+        assert_eq!(
+            w.needs().unwrap().effect_symptoms.unwrap().health_target,
+            0,
+            "{kind} legacy health_target"
+        );
+        assert_eq!(w.needs().unwrap().stimulant, 0, "{kind} legacy stimulant");
     }
 }
