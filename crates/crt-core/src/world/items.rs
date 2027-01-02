@@ -1817,6 +1817,7 @@ impl World<'_> {
                 self.items.equip_weapon(None);
             }
             self.items.worn.remove(id);
+            self.disconnect_remote_item(id);
         }
         self.items
             .quantities
