@@ -16,9 +16,6 @@ pub(super) struct StartingStyles {
 impl CharacterOptions {
     fn starting_styles(&self, data: &Catalog, traits: &BTreeSet<String>) -> StartingStyles {
         let mut result = StartingStyles::default();
-        if !self.map_start {
-            return result;
-        }
         let mut grants = Vec::new();
         for id in traits {
             let Some(trait_data) = data.mutation(id) else {
@@ -80,5 +77,57 @@ impl CharacterOptions {
             );
         }
         Ok(resolved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::checkout::implants;
+
+    /// What: `CharacterCatalog::preview` must resolve starting martial art
+    /// styles from profession and selected traits even when `map_start` is
+    /// `false`. Why: #670 dropped starting styles in CLI `--campaign` starts
+    /// without `--scenario` because `starting_styles` returned early when
+    /// `!self.map_start`. How: preview `fencer`, `MARTIAL_ARTS`, and `boxer` +
+    /// `MARTIAL_ARTS2` with `map_start: false` and compare against
+    /// `map_start: true`.
+    #[test]
+    fn preview_resolves_starting_styles_without_map_start() -> Result<()> {
+        let data = implants();
+        let catalog = data.character_catalog()?;
+
+        for (profession, traits, expected) in [
+            ("fencer", vec![], vec![("MARTIAL_FENCING", "style_fencing")]),
+            (
+                "unemployed",
+                vec!["MARTIAL_ARTS"],
+                vec![("MARTIAL_ARTS", "style_karate")],
+            ),
+            (
+                "boxer",
+                vec!["MARTIAL_ARTS2"],
+                vec![
+                    ("PROF_BOXER", "style_boxing"),
+                    ("MARTIAL_ARTS2", "style_krav_maga"),
+                ],
+            ),
+        ] {
+            let options = |map_start| CharacterOptions {
+                profession: profession.into(),
+                traits: traits.iter().map(|&t| t.to_owned()).collect(),
+                freeform: true,
+                map_start,
+                ..Default::default()
+            };
+            let cli = catalog.preview(data, &options(false), 42)?;
+            let scenario = catalog.preview(data, &options(true), 42)?;
+            for (grant, style) in expected {
+                assert_eq!(cli.styles.get(grant).map(String::as_str), Some(style));
+                assert_eq!(scenario.styles.get(grant).map(String::as_str), Some(style));
+            }
+            assert_eq!(cli.styles, scenario.styles);
+        }
+        Ok(())
     }
 }

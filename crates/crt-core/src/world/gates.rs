@@ -595,6 +595,7 @@ pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
 pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_CLI_SCENARIO_MAP_START: u16 = 61; // enable map_start when CLI --campaign passes --scenario (#535)
+pub const W_CLI_STARTING_STYLES: u16 = OPEN; // grant starting martial art styles in CLI --campaign without --scenario (#670)
 pub const W_START_SKIP_ROOF: u16 = 64; // skip _roof tiles for non-roof start targets when non-roof matches exist (#545)
 pub const W_START_DEFAULT_OTER_FALLBACK: u16 = 67; // fall back from missing "field" start target to regional default_oter (#548)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster

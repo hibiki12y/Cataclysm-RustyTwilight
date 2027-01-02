@@ -554,9 +554,9 @@ impl Start<'_> {
                 };
                 preview.check_budget(options.freeform)?;
                 let profile = preview.profile;
+                starting_styles.extend(preview.styles.into_values());
                 if options.map_start {
                     implants = preview.implants;
-                    starting_styles.extend(preview.styles.into_values());
                 } else if self.campaign_rules >= CampaignRules::Powers {
                     implants.extend(
                         characters.professions[&profile.profession]
@@ -1025,6 +1025,10 @@ impl Start<'_> {
                     if let Some(save) = self.bn_import {
                         save.apply_combat_conditions(&mut game.world)?;
                     }
+                }
+                let map_start = self.character.is_some_and(|o| o.map_start);
+                if !map_start && !game.world.in_wave(crt_core::gates::W_CLI_STARTING_STYLES) {
+                    starting_styles.clear();
                 }
                 let styles: Vec<_> = self
                     .bn_import
@@ -2422,5 +2426,146 @@ mod tests {
             &["stats_through_kills"],
             CampaignRules::of_release("0.232.0").unwrap()
         ));
+    }
+
+    /// What: CLI `--campaign` starts without `--scenario` (`map_start: false`)
+    /// must grant starting martial art styles from professions (`fencer`,
+    /// `mma_battle_angel`) and traits (`MARTIAL_ARTS`, `MARTIAL_ARTS2`,
+    /// `MARTIAL_ARTS3`), matching `--scenario` (`map_start: true`), while
+    /// pre-gate `0.284.0` saves keep their original style set and new runs
+    /// round-trip through checkpoints. Why: #670 gated `starting_styles` on
+    /// `options.map_start` in both `character/styles.rs` and `mission.rs`.
+    /// How: build campaigns via `Start::build` across vanilla BN and `bn,MMA`,
+    /// verify known and active styles, check `0.284.0` compatibility, and
+    /// encode/decode a checkpoint.
+    #[test]
+    fn cli_campaign_without_scenario_grants_starting_martial_art_styles() {
+        let (data, maps) = crate::client::tests::checkout();
+        let build = |data: &'static Catalog,
+                     maps: &'static MapLibrary,
+                     profession: &str,
+                     traits: &[&str],
+                     map_start: bool,
+                     rules: CampaignRules| {
+            let options = crt_core::character::CharacterOptions {
+                scenario: "evacuee".into(),
+                profession: profession.into(),
+                traits: traits.iter().map(|&t| t.to_owned()).collect(),
+                freeform: true,
+                map_start,
+                ..Default::default()
+            };
+            let start = Start {
+                campaign: true,
+                campaign_rules: rules,
+                seed: Some(42),
+                character: Some(&options),
+                survivor: Some(Survivor::new(data)),
+                combat: true,
+                ranged: true,
+                ..Default::default()
+            };
+            start.build(data, Some(maps)).unwrap()
+        };
+
+        for (profession, traits, expected_style) in [
+            ("fencer", &[][..], "style_fencing"),
+            ("unemployed", &["MARTIAL_ARTS"][..], "style_karate"),
+            ("unemployed", &["MARTIAL_ARTS2"][..], "style_boxing"),
+            ("unemployed", &["MARTIAL_ARTS3"][..], "style_tiger"),
+            ("unemployed", &["MARTIAL_ARTS4"][..], "style_centipede"),
+        ] {
+            let cli = build(
+                data,
+                maps,
+                profession,
+                traits,
+                false,
+                CampaignRules::default(),
+            );
+            assert!(
+                cli.world.knows_style(expected_style),
+                "CLI --campaign without --scenario missing {expected_style} for {profession}/{traits:?}"
+            );
+            assert_eq!(
+                cli.world.martial_style().map(|s| s.id.as_str()),
+                Some(expected_style)
+            );
+
+            let scenario = build(
+                data,
+                maps,
+                profession,
+                traits,
+                true,
+                CampaignRules::default(),
+            );
+            assert!(scenario.world.knows_style(expected_style));
+            assert_eq!(
+                scenario.world.martial_style().map(|s| s.id.as_str()),
+                Some(expected_style)
+            );
+        }
+
+        // Pre-gate 0.284.0 saves without map_start must not retroactively gain
+        // starting styles, while map_start saves keep theirs.
+        let legacy_rules = CampaignRules::of_release("0.284.0").unwrap();
+        let legacy_cli = build(data, maps, "fencer", &[], false, legacy_rules);
+        assert!(!legacy_cli.world.knows_style("style_fencing"));
+        let legacy_scenario = build(data, maps, "fencer", &[], true, legacy_rules);
+        assert!(legacy_scenario.world.knows_style("style_fencing"));
+
+        // New CLI campaign with granted style must round-trip through checkpoint.
+        let fencer_cli = build(data, maps, "fencer", &[], false, CampaignRules::default());
+        let mut session = crate::controls::Session::new(fencer_cli);
+        session.key('.').unwrap();
+        let bytes = crate::checkpoint::encode(data, &session).unwrap();
+        let reloaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert!(reloaded.mission.world.knows_style("style_fencing"));
+        assert_eq!(
+            reloaded
+                .mission
+                .world
+                .martial_style()
+                .map(|s| s.id.as_str()),
+            Some("style_fencing")
+        );
+
+        // Modded MMA profession (`mma_battle_angel` -> `style_mma_panzer`).
+        let mods_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let index = crt_core::mods::ModIndex::discover(&mods_root).unwrap();
+        let (mma_data, mma_maps) = index
+            .resolve_existing(&["bn", "MMA"])
+            .unwrap()
+            .load_with_start_maps()
+            .unwrap();
+        for map_start in [false, true] {
+            let options = crt_core::character::CharacterOptions {
+                scenario: "evacuee".into(),
+                profession: "mma_battle_angel".into(),
+                freeform: true,
+                map_start,
+                ..Default::default()
+            };
+            let start = Start {
+                campaign: true,
+                campaign_rules: CampaignRules::default(),
+                seed: Some(42),
+                character: Some(&options),
+                survivor: Some(Survivor::new(&mma_data)),
+                combat: true,
+                ranged: true,
+                ..Default::default()
+            };
+            let mission = start.build(&mma_data, Some(&mma_maps)).unwrap();
+            assert!(
+                mission.world.knows_style("style_mma_panzer"),
+                "mma_battle_angel (map_start={map_start}) missing style_mma_panzer"
+            );
+            assert_eq!(
+                mission.world.martial_style().map(|s| s.id.as_str()),
+                Some("style_mma_panzer")
+            );
+        }
     }
 }
