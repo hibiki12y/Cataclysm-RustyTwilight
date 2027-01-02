@@ -196,6 +196,7 @@ pub const COMBAT_SELF_DESTRUCT: u16 = 3; // C03, C09
 pub const COMBAT_SELF_DESTRUCT_CREDIT: u16 = 70; // #561 a gasbag or bomb carrier that destroys itself gives no kill credit
 pub const COMBAT_SHOT_GRADING: u16 = 3; // C04, C20
 pub const COMBAT_SHOT_PATHS: u16 = 3; // C20, C21
+pub const COMBAT_SHRIEK_STUN_PROTECTION: u16 = OPEN; // #627 SHRIEK_STUN respects hearing_protection, adv_hearing_protection, bio_earplugs and deaf immunity
 pub const COMBAT_SPELL_TARGETS: u16 = 5; // mon_spellcasting_actor
 pub const COMBAT_STEALTH_AND_GLOW: u16 = 3; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = 3; // C16

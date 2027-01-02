@@ -675,11 +675,7 @@ impl World<'_> {
                 return;
             }
             ShriekStun => {
-                let protected = self
-                    .worn_armor_ids()
-                    .filter_map(|id| self.item_definition(self.instance(id)?.kind))
-                    .any(|d| d.flags.contains("DEAF") || d.flags.contains("PARTIAL_DEAF"));
-                if !protected
+                if !self.shriek_stun_protected()
                     && self
                         .combat_state()
                         .rolls
@@ -797,5 +793,262 @@ impl World<'_> {
         }
         self.running = false;
         self.reset_aim();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, Calendar, MapSpec, Outcome, Survivor, Wave};
+    use serde_json::json;
+
+    const PLAYER: Point = Point { x: 1, y: 2 };
+    const BESIDE: Point = Point { x: 2, y: 2 };
+    const FOE: Point = Point { x: 3, y: 2 };
+
+    fn real_world(wave: Wave, traits: &[&str]) -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".........."; 5],
+            "fill_ter": "t_dirt",
+            "terrain": {"#": "t_wall"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), PLAYER).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.seed_combat(42);
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        if !traits.is_empty() {
+            w.enable_mutations(traits).unwrap();
+        }
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_radiation(0).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w
+    }
+
+    fn wear(w: &mut World<'_>, id: &str) {
+        let item = w.place_single_by_id(BESIDE, id).unwrap();
+        let _ = w.set_initial_charge(item, 100);
+        let mut outcome = w.apply(Action::Pickup(item));
+        assert!(
+            matches!(
+                outcome,
+                Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+            ),
+            "{id}: {outcome:?}"
+        );
+        if !w.worn_armor_ids().any(|worn| worn == item) {
+            if !matches!(outcome, Outcome::Wielded(_)) {
+                outcome = w.apply(Action::ToggleInstance(item));
+            }
+            if matches!(outcome, Outcome::Wielded(_)) {
+                outcome = w.apply(Action::Wear(item));
+            }
+            assert!(
+                matches!(outcome, Outcome::Worn(_)),
+                "{id}: {outcome:?} {:?}",
+                w.wear_denial(item)
+            );
+        }
+        assert!(w.worn_armor_ids().any(|worn| worn == item), "{id} not worn");
+    }
+
+    fn trigger_shriek_stun(w: &mut World<'_>, monster: &str) {
+        w.spawn_monster(FOE, monster).unwrap();
+        for _ in 0..40 {
+            w.advance_time(50).unwrap();
+            if w.last_special_attack() == Some(SpecialAttack::ShriekStun) {
+                return;
+            }
+        }
+        panic!(
+            "{monster} never fired SHRIEK_STUN (last={:?}, pos={:?})",
+            w.last_special_attack(),
+            w.monsters().first().map(|m| m.position)
+        );
+    }
+
+    /// `SHRIEK_STUN` respects worn `hearing_protection` and `adv_hearing_protection`
+    /// items at or above BN's 40 dB combined threshold while still stunning
+    /// unprotected or sub-40 dB survivors. Uses real BN items and `mon_mi_go_guard`.
+    #[test]
+    fn shriek_stun_respects_real_hearing_protection_gear() {
+        let cases: &[(&[&str], (u8, u8), bool)] = &[
+            (&[], (0, 0), true),
+            (&["ear_plugs"], (40, 0), false),
+            (
+                &["power_armor_exo_2", "power_armor_helmet_light"],
+                (80, 0),
+                false,
+            ),
+            (
+                &["power_armor_exo_2", "power_armor_helmet_light_on"],
+                (0, 80),
+                false,
+            ),
+            (&["rm13_armor_on"], (0, 120), false),
+            (&["phase_immersion_suit_on"], (0, 48), false),
+            (&["powered_earmuffs"], (40, 0), false),
+            (&["army_powered_earmuffs"], (40, 0), false),
+            (&["attached_ear_plugs_on"], (40, 0), false),
+            (&["powered_earmuffs_on"], (0, 40), false),
+            (&["hat_noise_cancelling"], (20, 0), true),
+            (&["hat_noise_cancelling", "rm13_armor"], (32, 0), true),
+            (
+                &["hat_noise_cancelling", "hat_noise_cancelling"],
+                (40, 0),
+                false,
+            ),
+        ];
+        for &(gear, (passive, active), expect_dazed) in cases {
+            let mut w = real_world(Wave::CURRENT, &[]);
+            for id in gear {
+                wear(&mut w, id);
+            }
+            let hp = w.hearing_protection();
+            assert_eq!(
+                (hp.passive, hp.active),
+                (passive, active),
+                "unexpected hearing protection for {gear:?}"
+            );
+            trigger_shriek_stun(&mut w, "mon_mi_go_guard");
+            assert_eq!(
+                w.combat_conditions().contains_key(&Dazed),
+                expect_dazed,
+                "gear={gear:?}, hp={:?}, conds={:?}",
+                w.hearing_protection(),
+                w.combat_conditions()
+            );
+        }
+    }
+
+    /// `SHRIEK_STUN` uses BN's exact 40 dB threshold on `passive + active`
+    /// hearing protection and keeps `DEAF`/`PARTIAL_DEAF` flag immunity. Uses
+    /// synthetic armor definitions around 39 dB vs 40 dB and a `SHRIEK_STUN` foe.
+    #[test]
+    fn shriek_stun_respects_hearing_protection_threshold_and_flags() {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
+            {"type":"MONSTER","id":"stunner","hp":120,"speed":100,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES"],"special_attacks":[["SHRIEK_ALERT",5],["SHRIEK_STUN",10]]},
+            {"type":"ARMOR","id":"p20","name":"p20","weight":"10 g","volume":"10 ml","covers":["head"],"hearing_protection":20},
+            {"type":"ARMOR","id":"p39","name":"p39","weight":"10 g","volume":"10 ml","covers":["head"],"hearing_protection":39},
+            {"type":"ARMOR","id":"p40","name":"p40","weight":"10 g","volume":"10 ml","covers":["head"],"hearing_protection":40},
+            {"type":"TOOL_ARMOR","id":"a19","name":"a19","weight":"10 g","volume":"10 ml","covers":["head"],"adv_hearing_protection":19},
+            {"type":"TOOL_ARMOR","id":"a20","name":"a20","weight":"10 g","volume":"10 ml","covers":["head"],"adv_hearing_protection":20},
+            {"type":"TOOL_ARMOR","id":"a40","name":"a40","weight":"10 g","volume":"10 ml","covers":["head"],"adv_hearing_protection":40},
+            {"type":"ARMOR","id":"flag_deaf","name":"flag_deaf","weight":"10 g","volume":"10 ml","covers":["head"],"flags":["DEAF"]},
+            {"type":"ARMOR","id":"flag_partial","name":"flag_partial","weight":"10 g","volume":"10 ml","covers":["head"],"flags":["PARTIAL_DEAF"]}
+        ]);
+        let catalog = Catalog::from_json(&records.to_string()).unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".........."; 5],
+            "fill_ter": "floor"
+        }))
+        .unwrap();
+
+        let cases: &[(&[&str], bool)] = &[
+            (&[], true),
+            (&["p39"], true),
+            (&["p20", "a19"], true),
+            (&["p20", "a20"], false),
+            (&["p40"], false),
+            (&["a40"], false),
+            (&["flag_deaf"], false),
+            (&["flag_partial"], false),
+        ];
+        for &(gear, expect_dazed) in cases {
+            let mut w = World::new(spec.build(&catalog).unwrap(), PLAYER).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&catalog)).unwrap();
+            w.enable_injuries().unwrap();
+            w.seed_combat(42);
+            w.enable_combat().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            for id in gear {
+                wear(&mut w, id);
+            }
+            trigger_shriek_stun(&mut w, "stunner");
+            assert_eq!(
+                w.combat_conditions().contains_key(&Dazed),
+                expect_dazed,
+                "gear={gear:?}, hp={:?}, conds={:?}",
+                w.hearing_protection(),
+                w.combat_conditions()
+            );
+        }
+    }
+
+    /// Active `bio_earplugs` (`active = u8::MAX`) and installed `bio_ears`
+    /// block `SHRIEK_STUN`, while inactive `bio_earplugs` and the `DEAF` trait
+    /// alone still allow stunning. Also verifies active `bio_earplugs` plus
+    /// passive `ear_plugs` does not overflow `u8`.
+    #[test]
+    fn shriek_stun_respects_bio_earplugs_and_bio_ears() {
+        // Installed but inactive bio_earplugs does not protect.
+        let mut off = real_world(Wave::CURRENT, &[]);
+        off.enable_bionics(&["bio_power_storage", "bio_earplugs"], 50_000)
+            .unwrap();
+        assert_eq!(off.hearing_protection().active, 0);
+        trigger_shriek_stun(&mut off, "mon_mi_go_guard");
+        assert!(off.combat_conditions().contains_key(&Dazed));
+
+        // Active bio_earplugs blocks SHRIEK_STUN.
+        let mut on = real_world(Wave::CURRENT, &[]);
+        on.enable_bionics(&["bio_power_storage", "bio_earplugs"], 50_000)
+            .unwrap();
+        on.set_bionic("bio_earplugs", true).unwrap();
+        assert_eq!(on.hearing_protection().active, u8::MAX);
+        trigger_shriek_stun(&mut on, "mon_mi_go_guard");
+        assert!(!on.combat_conditions().contains_key(&Dazed));
+
+        // Active bio_earplugs + passive ear_plugs (40 + 255) must not overflow.
+        let mut both = real_world(Wave::CURRENT, &[]);
+        both.enable_bionics(&["bio_power_storage", "bio_earplugs"], 50_000)
+            .unwrap();
+        both.set_bionic("bio_earplugs", true).unwrap();
+        wear(&mut both, "ear_plugs");
+        assert_eq!(both.hearing_protection().passive, 40);
+        assert_eq!(both.hearing_protection().active, u8::MAX);
+        trigger_shriek_stun(&mut both, "mon_mi_go_guard");
+        assert!(!both.combat_conditions().contains_key(&Dazed));
+
+        // Installed bio_ears grants deaf immunity (BN Character::is_immune_effect).
+        let mut ears = real_world(Wave::CURRENT, &[]);
+        ears.enable_bionics(&["bio_power_storage", "bio_ears"], 50_000)
+            .unwrap();
+        trigger_shriek_stun(&mut ears, "mon_mi_go_guard");
+        assert!(!ears.combat_conditions().contains_key(&Dazed));
+
+        // Born DEAF trait alone is not deaf-effect immunity in BN.
+        let mut born_deaf = real_world(Wave::CURRENT, &["DEAF"]);
+        trigger_shriek_stun(&mut born_deaf, "mon_mi_go_guard");
+        assert!(born_deaf.combat_conditions().contains_key(&Dazed));
+    }
+
+    /// Pre-wave-78 (`0.284.0`) saves preserve legacy `SHRIEK_STUN` behavior
+    /// (checking only `DEAF`/`PARTIAL_DEAF` flags) so checkpoint replays do not
+    /// diverge on upgrade.
+    #[test]
+    fn shriek_stun_keeps_pre_gate_rules_for_older_saves() {
+        let old = Wave::of_release("0.284.0").unwrap();
+        let mut plugs = real_world(old, &[]);
+        wear(&mut plugs, "ear_plugs");
+        trigger_shriek_stun(&mut plugs, "mon_mi_go_guard");
+        assert!(plugs.combat_conditions().contains_key(&Dazed));
+
+        let mut muffs = real_world(old, &[]);
+        wear(&mut muffs, "powered_earmuffs_on");
+        trigger_shriek_stun(&mut muffs, "mon_mi_go_guard");
+        assert!(!muffs.combat_conditions().contains_key(&Dazed));
     }
 }

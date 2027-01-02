@@ -10,6 +10,9 @@ use crate::{random::Random, world::ailments::Dose};
 const DEAF_FROM: i32 = 130;
 /// The longest deafness that one sound adds to an earlier one.
 const MOST_SECONDS: u32 = 240;
+/// BN `shriek_stun_hearing_protection_threshold`: combined passive and active
+/// protection (in dB) that blocks `SHRIEK_STUN`.
+const SHRIEK_STUN_PROTECTION: u16 = 40;
 const EARS: u64 = 0x6561_7273;
 
 /// What the worn gear takes off a sound, in dB.
@@ -18,6 +21,13 @@ pub struct HearingProtection {
     pub passive: u8,
     /// Acts on loud sounds only, so it does not dull the hearing.
     pub active: u8,
+}
+
+impl HearingProtection {
+    /// Combined passive and active dampening, in dB.
+    pub(in crate::world) fn total(self) -> u16 {
+        u16::from(self.passive) + u16::from(self.active)
+    }
 }
 
 /// BN: passive protection sharpens the hearing against background noise.
@@ -120,6 +130,20 @@ impl World<'_> {
             worn.active = u8::MAX;
         }
         worn
+    }
+
+    /// BN `has_shriek_stun_hearing_protection`: deaf-effect immunity, or at
+    /// least 40 dB of combined passive and active hearing protection (including
+    /// active `bio_earplugs`). Earlier waves checked only worn `DEAF` /
+    /// `PARTIAL_DEAF` flags.
+    pub(in crate::world) fn shriek_stun_protected(&self) -> bool {
+        if self.in_wave(crate::world::gates::COMBAT_SHRIEK_STUN_PROTECTION) {
+            self.wards_off("deaf") || self.hearing_protection().total() >= SHRIEK_STUN_PROTECTION
+        } else {
+            self.worn_armor_ids()
+                .filter_map(|id| self.item_definition(self.instance(id)?.kind))
+                .any(|d| d.flags.contains("DEAF") || d.flags.contains("PARTIAL_DEAF"))
+        }
     }
 
     /// Whether the survivor hears nothing at all.
@@ -280,5 +304,37 @@ mod tests {
         assert_eq!(tiles(180, 35), 250);
         assert_eq!(super::wind_noise(0), 0);
         assert_eq!(super::wind_noise(16), 10);
+    }
+
+    /// Combined passive and active protection sums in `u16` so worn gear plus
+    /// `bio_earplugs` (`u8::MAX`) never overflows when checking the 40 dB
+    /// `SHRIEK_STUN` threshold.
+    #[test]
+    fn hearing_protection_total_sums_without_overflow() {
+        assert_eq!(HearingProtection::default().total(), 0);
+        assert_eq!(
+            HearingProtection {
+                passive: 20,
+                active: 19,
+            }
+            .total(),
+            39
+        );
+        assert_eq!(
+            HearingProtection {
+                passive: 20,
+                active: 20,
+            }
+            .total(),
+            40
+        );
+        assert_eq!(
+            HearingProtection {
+                passive: 80,
+                active: u8::MAX,
+            }
+            .total(),
+            335
+        );
     }
 }
