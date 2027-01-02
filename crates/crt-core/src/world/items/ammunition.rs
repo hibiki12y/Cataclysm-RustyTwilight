@@ -585,9 +585,13 @@ impl World<'_> {
         strength: u8,
         rounds: u16,
         ammo: Item,
+        skill: u8,
     ) -> (u32, u32) {
         let (handling, insert, _) = self.magazine_handling(kind, strength, rounds, ammo);
-        (100 + handling, gun.reload_cost(strength, insert))
+        (
+            100 + handling,
+            gun.reload_cost_with_skill(strength, insert, skill),
+        )
     }
 
     /// Handling, insertion penalty (including bulky magazines), and mass.
@@ -703,11 +707,16 @@ impl World<'_> {
                 available.rounds.min(remaining)
             };
             let h = self.round_handling(available.ammo, quantity);
+            let accurate = self.in_wave(crate::gates::W_QUICK_RELOAD_COST);
             let reload = if let Some(mag) = magazine {
-                catalog
-                    .magazine_stats(mag)
-                    .ok_or(Outcome::NoMagazine)?
-                    .reload_cost(quantity, h)
+                let stats = catalog.magazine_stats(mag).ok_or(Outcome::NoMagazine)?;
+                if accurate {
+                    stats.reload_cost_with_skill(quantity, h, self.skill("gun"))
+                } else {
+                    stats.reload_cost(quantity, h)
+                }
+            } else if accurate {
+                gun.reload_cost_with_skill(strength, h, self.skill(&gun.skill))
             } else {
                 gun.reload_cost(strength, h)
             };
@@ -718,7 +727,7 @@ impl World<'_> {
                 .unwrap_or(100 + h);
             cost = obtain.saturating_add(reload);
             if current.magazine_id.is_some() {
-                cost = cost.saturating_add(100);
+                cost = cost.saturating_add(if accurate { gun.reload_time } else { 100 });
             }
             (
                 Some(pack),
@@ -733,8 +742,13 @@ impl World<'_> {
             .expect("round")
             .weight_for(load.rounds);
         if let (Some(_), Some(mag)) = (insert, magazine) {
+            let skill = if self.in_wave(crate::gates::W_QUICK_RELOAD_COST) {
+                self.skill(&gun.skill)
+            } else {
+                0
+            };
             let (obtain, insert_cost) =
-                self.insert_cost(gun, mag, strength, load.rounds, load.ammo);
+                self.insert_cost(gun, mag, strength, load.rounds, load.ammo, skill);
             cost = cost.saturating_add(obtain).saturating_add(insert_cost);
             added =
                 added.saturating_add(self.item_definition(mag).expect("magazine").weight_for(1));
@@ -914,6 +928,7 @@ impl World<'_> {
                     strength,
                     current.rounds,
                     current.ammo.unwrap_or(kind),
+                    0,
                 )
                 .1;
             self.eject_magazine(weapon, position);
@@ -1061,7 +1076,7 @@ impl World<'_> {
             let inside = self.item_definition(ammo).expect("round");
             let weight = def.weight_for(1).saturating_add(inside.weight_for(rounds));
             let position = self.return_location(weight, def.volume_for(1))?;
-            let cost = self.insert_cost(&gun, mag, strength, rounds, ammo).1;
+            let cost = self.insert_cost(&gun, mag, strength, rounds, ammo, 0).1;
             let mut installed = self
                 .items
                 .ammo

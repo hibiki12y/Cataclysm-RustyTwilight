@@ -608,3 +608,4 @@ pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to W
 pub const W_UNPAIRED_STAIR_ONE_WAY: u16 = 60; // confirm one-way travel across unpaired native stairs/ladders (#477)
 pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_surface_connector to match surface entrance (#506)
 pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)
+pub const W_QUICK_RELOAD_COST: u16 = OPEN; // #587 quick reload uses gun reload_time and reload skills

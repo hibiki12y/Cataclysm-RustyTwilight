@@ -710,3 +710,79 @@ fn worn_gun_fires_reloads_and_respects_gate() {
     assert_eq!(old.firing_weapon_id(), None);
     assert!(old.wielded_ranged().is_none());
 }
+
+/// What: quick reload (`:`) prices topping up an inserted magazine with
+/// `firing_gun(weapon).reload_time` (adjusted by gunmods) instead of a
+/// hardcoded 100 moves, and applies marksmanship (`gun`) to magazine loading
+/// and weapon skill (`gun.skill`) to magazine insertion and integral reloads.
+/// Why: issue #587 showed `tac50` topping up in 402 moves instead of 752 and
+/// `gun:10` + weapon skill 10 giving no speedup on `tac50` or `glock_19`.
+/// How: compare skill-0 and skill-10 quick-reload costs on `tac50` (top-up),
+/// `glock_19` (empty-mag load + insert and top-up), and `remington_870`
+/// (integral shotgun reload).
+#[test]
+fn quick_reload_uses_gun_reload_time_and_skills() {
+    let make = |items: &[&str], skills: &[(&str, u8)]| {
+        let mut w = armed(items);
+        let mut profile = crate::character::CharacterProfile::valley(Survivor::new(data()), 0);
+        for &(skill, level) in skills {
+            profile.skills.insert(skill.into(), level);
+        }
+        w.enable_training(&profile).unwrap();
+        w
+    };
+
+    // tac50 (`reload: 450`) + tac50mag (`reload_time: 200`): top up 1 round.
+    for (skills, expected) in [(&[][..], 752_u32), (&[("gun", 10), ("rifle", 10)][..], 652)] {
+        let mut w = make(&["tac50", "tac50mag", "50bmg"], skills);
+        assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+        assert_eq!(w.apply(Action::Shoot(Point { x: 2, y: 2 })), Outcome::Fired);
+        assert_eq!(w.reload_cost(), Some(expected));
+        let before = w.elapsed_moves();
+        assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+        assert_eq!(w.elapsed_moves() - before, u64::from(expected));
+    }
+
+    // glock_19 (`reload: 100`) + glockmag (`reload_time: 100`): full load + insert and top-up.
+    for (skills, full, top_up) in [
+        (&[][..], 1830_u32, 300_u32),
+        (&[("gun", 10), ("pistol", 10)][..], 1030, 250),
+    ] {
+        let mut w = make(&["glock_19", "glockmag", "9mm"], skills);
+        assert_eq!(w.reload_cost(), Some(full));
+        assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+        assert_eq!(w.apply(Action::Shoot(Point { x: 2, y: 2 })), Outcome::Fired);
+        assert_eq!(w.reload_cost(), Some(top_up));
+    }
+
+    // Integral gun uses weapon skill (`shotgun`) rather than skill 0.
+    let base = make(&["remington_870", "shot_00"], &[]);
+    let skilled = make(&["remington_870", "shot_00"], &[("shotgun", 10)]);
+    let base_cost = base.reload_cost().unwrap();
+    let skilled_cost = skilled.reload_cost().unwrap();
+    assert!(
+        skilled_cost < base_cost,
+        "expected shotgun:10 ({skilled_cost}) < skill 0 ({base_cost})"
+    );
+
+    // Pre-gate saves keep the original hardcoded 100 and skill-0 replay timing.
+    let pre = Wave::try_from(crate::world::gates::W_QUICK_RELOAD_COST - 1).unwrap();
+    let mut old_tac = make(
+        &["tac50", "tac50mag", "50bmg"],
+        &[("gun", 10), ("rifle", 10)],
+    );
+    old_tac.wave = Some(pre);
+    assert_eq!(old_tac.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(
+        old_tac.apply(Action::Shoot(Point { x: 2, y: 2 })),
+        Outcome::Fired
+    );
+    assert_eq!(old_tac.reload_cost(), Some(402));
+
+    let mut old_glock = make(
+        &["glock_19", "glockmag", "9mm"],
+        &[("gun", 10), ("pistol", 10)],
+    );
+    old_glock.wave = Some(pre);
+    assert_eq!(old_glock.reload_cost(), Some(1830));
+}
