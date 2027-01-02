@@ -77,7 +77,7 @@
     "dodge": 2,
     "harvest": "mammal_fur",
     "special_attacks": [ [ "EAT_FOOD", 60 ] ],
-    "upgrades": { "age_grow": 480, "into": "mon_bear" }
+    "upgrades": { "age_grow": 480, "into": "mon_uplifted_bear" }
   },
   {
     "id": "mon_uplifted_ape",
@@ -109,7 +109,7 @@
     "special_attacks": [ [ "scratch", 20 ] ],
     "death_function": [ "NORMAL" ],
     "zombify_into": "mon_uplifted_ape_zed",
-    "flags": [ "SEES", "SMELLS", "HEARS", "WARM", "BASHES", "GROUP_BASH", "ANIMAL", "PATH_AVOID_DANGER_1", "PATH_AVOID_DANGER_1" ]
+    "flags": [ "SEES", "SMELLS", "HEARS", "WARM", "BASHES", "GROUP_BASH", "ANIMAL", "PATH_AVOID_DANGER_1" ]
   },
   {
     "id": "mon_uplifted_jackalope",

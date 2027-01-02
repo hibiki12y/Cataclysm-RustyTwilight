@@ -103,7 +103,7 @@
         "damage_max_instance": [ { "damage_type": "stab", "amount": 18, "armor_multiplier": 0.7 } ]
       }
     ],
-    "death_drops": "xl_uplift_death_drop",
+    "death_drops": "xl_uplift_zed_death_drop",
     "death_function": [ "NORMAL" ],
     "flags": [
       "SEES",
@@ -145,7 +145,7 @@
     "dodge": 4,
     "vision_day": 20,
     "harvest": "zombie_fur_large",
-    "death_drops": "xl_uplift_death_drop",
+    "death_drops": "xl_uplift_zed_death_drop",
     "special_attacks": [ { "id": "smash", "throw_strength": 72 } ],
     "death_function": [ "NORMAL" ],
     "flags": [
@@ -192,7 +192,7 @@
     "vision_night": 4,
     "harvest": "zombie_uplift_mil_bionics",
     "special_attacks": [ { "id": "smash", "cooldown": 28 } ],
-    "death_drops": "xl_uplift_death_drop",
+    "death_drops": "xl_uplift_zed_death_drop",
     "death_function": [ "NORMAL" ],
     "flags": [
       "SEES",

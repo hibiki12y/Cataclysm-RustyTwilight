@@ -171,7 +171,6 @@
           "pants_cargo",
           "socks",
           "boots_combat",
-          "gloves_leather",
           "webbing_belt",
           "sweater",
           "powered_earmuffs",
@@ -226,7 +225,7 @@
     "traits": [ "PROF_SWAT", "UPLIFTED", "THRESH_MASTODON", "MUT_TANK", "TUSKS", "HUGE_OK" ],
     "items": {
       "both": {
-        "items": [ "xlswat_armor", "badge_swat", "wristwatch" ],
+        "items": [ "xlswat_armor", "xltac_fullhelmet", "badge_swat", "wristwatch" ],
         "entries": [
           { "item": "boots_combat", "custom-flags": [ "resized_large" ] },
           { "item": "gloves_tactical", "custom-flags": [ "resized_large" ] },
