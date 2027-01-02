@@ -1736,3 +1736,97 @@ fn urgent_watcher_update_delivers_first_living_victory() {
         false
     ));
 }
+
+/// What: `POST /api/lobby/logout` releases an account's pre-game mod-set hold
+/// when it has no active room, so another player can immediately load a
+/// different mod set instead of hitting `503 mods_full` for 120 seconds
+/// (`#619`). Why: logout previously revoked only session tokens and room
+/// sockets, leaving unused entries pinned in `packs::State::holds`. How: run
+/// a loopback lobby with `mod_sets: 1`, register `alice` and `bob`, load
+/// `["bn", "pride_flags"]` as `alice`, confirm `bob` gets `503 mods_full`,
+/// log `alice` out, and verify `bob` can immediately request
+/// `["bn", "lethal_zeds"]`.
+#[test]
+fn logout_releases_unused_mod_set_hold_for_other_users() {
+    use serde_json::json;
+
+    let dir = temp_dir("logout-mod-hold");
+    let (data, maps) = world_data();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let server_shutdown = Arc::clone(&shutdown);
+    let server_dir = dir.clone();
+    let server = thread::spawn(move || {
+        serve_lobby_on(
+            listener,
+            data,
+            maps,
+            &data_dir(),
+            LobbyConfig {
+                compatibility: None,
+                plan: None,
+                mods: ModIndex::discover(&data_dir().join("../mods")).ok(),
+                mod_sets: 1,
+                roots: StaticRoots::from_data_dir(&data_dir()),
+                allowed_hosts: AllowedHosts::default(),
+                languages: Languages::new(&data_dir(), None),
+                locale: None,
+                lobby_dir: server_dir,
+                max_users: DEFAULT_MAX_USERS,
+                motd: String::new(),
+                secure_cookie: false,
+            },
+            server_shutdown,
+            ServerTimeouts::default(),
+            Duration::from_secs(60),
+            500,
+        )
+        .unwrap();
+    });
+
+    let register = |user: &str, pw: &str| {
+        let body = json!({ "username": user, "password": pw }).to_string();
+        let (st, headers, _) = http_req(addr, "POST", "/api/lobby/register", None, Some(&body));
+        assert_eq!(st, 200);
+        cookie_pair(&headers)
+    };
+    let post_mods = |cookie: &str, mods: &[&str]| {
+        let body = json!({ "mods": mods }).to_string();
+        let (st, _, text) = http_req(addr, "POST", "/api/lobby/mods", Some(cookie), Some(&body));
+        (st, serde_json::from_str::<Value>(&text).unwrap())
+    };
+
+    let alice = register("alice", "pw-1");
+    let bob = register("bob", "pw-2");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (st, body) = post_mods(&alice, &["bn", "pride_flags"]);
+        if st == 200 {
+            assert_eq!(body["ready"], true, "{body}");
+            break;
+        }
+        assert_eq!(st, 202, "{body}");
+        assert!(Instant::now() < deadline, "timed out loading alice's mods");
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let (st_before, body_before) = post_mods(&bob, &["bn", "lethal_zeds"]);
+    assert_eq!(st_before, 503, "{body_before}");
+    assert_eq!(body_before["error"], "mods_full", "{body_before}");
+
+    let (st_logout, _, _) = http_req(addr, "POST", "/api/lobby/logout", Some(&alice), None);
+    assert_eq!(st_logout, 200);
+
+    let (st_after, body_after) = post_mods(&bob, &["bn", "lethal_zeds"]);
+    assert!(
+        st_after == 202 || st_after == 200,
+        "expected bob's mod request to succeed after alice logout, got {st_after}: {body_after}"
+    );
+    assert_eq!(body_after["ok"], true, "{body_after}");
+
+    shutdown.store(true, Ordering::Release);
+    server.join().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}

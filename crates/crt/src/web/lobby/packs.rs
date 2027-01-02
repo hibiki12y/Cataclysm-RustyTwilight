@@ -508,6 +508,12 @@ impl<'a> Packs<'a> {
         }
     }
 
+    /// Drop any pre-game reservation held by `account` so another player can
+    /// immediately reuse the slot when no room keeps the set alive.
+    pub fn release(&self, account: &str) {
+        lock(&self.state).holds.remove(account);
+    }
+
     /// A set by its address, if it is loaded. `account` keeps it for longer.
     pub fn find(&self, account: Option<&str>, key: &str) -> Option<Arc<Pack<'a>>> {
         if key == self.own.key {
@@ -839,6 +845,47 @@ mod tests {
             let left = Arc::downgrade(&room);
             drop(room);
             assert!(gone(&left));
+        });
+    }
+
+    /// Releasing a hold frees a slot immediately when no other account or
+    /// active room needs the set, without dropping shared or running sets.
+    #[test]
+    fn releasing_a_hold_frees_only_unshared_unused_sets() {
+        with_packs(limits(1), |packs, _| {
+            let list = plan("speedydex");
+            let first = packs.open("lee", Some(&list)).unwrap();
+            let unused = Arc::downgrade(&first);
+            drop(first);
+            assert!(matches!(
+                packs.open("kim", Some(&plan("exotic_ammo"))).map(|_| ()),
+                Err(Refusal::Full(Some(_)))
+            ));
+
+            // Shared hold: releasing one account keeps the other's reservation.
+            let _shared = packs.open("park", Some(&list)).unwrap();
+            drop(_shared);
+            packs.release("lee");
+            assert!(matches!(
+                packs.open("kim", Some(&plan("exotic_ammo"))).map(|_| ()),
+                Err(Refusal::Full(Some(_)))
+            ));
+
+            // Once all holds are released with zero rooms, the slot frees immediately.
+            packs.release("park");
+            let next = packs.open("kim", Some(&plan("exotic_ammo"))).unwrap();
+            assert!(gone(&unused));
+            drop(next);
+            packs.release("kim");
+
+            // An active room reference keeps the set alive even after release.
+            let room = packs.open("lee", Some(&list)).unwrap();
+            packs.release("lee");
+            assert_eq!(
+                packs.open("kim", Some(&plan("exotic_ammo"))).map(|_| ()),
+                Err(Refusal::Full(None))
+            );
+            drop(room);
         });
     }
 }
