@@ -44,6 +44,47 @@
   },
   {
     "type": "npc",
+    "id": "prepnet_quartermaster",
+    "name_suffix": "PrepNet Quartermaster",
+    "class": "afs_prepnet_quartermaster",
+    "attitude": 0,
+    "mission": 3,
+    "chat": "TALK_PrepNet_quartermaster_1",
+    "faction": "Prepnet_Phyle"
+  },
+  {
+    "type": "npc_class",
+    "id": "afs_prepnet_quartermaster",
+    "name": { "str": "PrepNet Quartermaster" },
+    "job_description": "We keep the phyle armed, augmented, and ready to burn out every spore bed in New England.",
+    "traits": [ { "group": "NPC_starting_traits" }, { "group": "Appearance_demographics" } ],
+    "skills": [
+      { "skill": "ALL", "level": { "mul": [ { "one_in": 3 }, { "sum": [ { "dice": [ 4, 2 ] }, { "rng": [ -4, -1 ] } ] } ] } },
+      { "skill": "speech", "bonus": { "rng": [ 2, 5 ] } },
+      { "skill": "electronics", "bonus": { "rng": [ 2, 5 ] } },
+      { "skill": "mechanics", "bonus": { "rng": [ 2, 4 ] } },
+      { "skill": "gun", "bonus": { "rng": [ 3, 6 ] } }
+    ],
+    "common": false,
+    "worn_override": "afs_gardener_worn",
+    "carry_override": "afs_gardener_carried",
+    "weapon_override": "afs_gardener_wield",
+    "shopkeeper_item_group": "prepnet_quartermaster_trade",
+    "bionics": [
+      { "id": "bio_carbon", "chance": 100 },
+      { "id": "bio_dex_enhancer", "chance": 100 },
+      { "id": "bio_laser", "chance": 100 },
+      { "id": "bio_membrane", "chance": 100 },
+      { "id": "bio_power_storage_mkII", "chance": 100 },
+      { "id": "bio_purifier", "chance": 100 },
+      { "id": "bio_radscrubber", "chance": 100 },
+      { "id": "bio_sunglasses", "chance": 100 },
+      { "id": "bio_tools", "chance": 100 },
+      { "id": "bio_torsionratchet", "chance": 100 }
+    ]
+  },
+  {
+    "type": "npc",
     "id": "millyficent_whately",
     "name_unique": "Millyficent Whately",
     "name_suffix": "Xenobiologist, madwoman",

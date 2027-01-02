@@ -31,5 +31,25 @@
     "id": "prepnet_basic_robots",
     "subtype": "distribution",
     "items": [ [ "bot_rifleturret", 40 ], [ "bot_bloodhound_drone", 25 ] ]
+  },
+  {
+    "type": "item_group",
+    "id": "prepnet_quartermaster_trade",
+    "subtype": "distribution",
+    "entries": [
+      { "group": "prepnet_orchard_trade", "prob": 100 },
+      { "group": "prepnet_basic_grenades", "prob": 60 },
+      { "group": "prepnet_basic_robots", "prob": 30 },
+      { "item": "fungicidalbomb", "prob": 50 },
+      { "item": "antifungal", "prob": 40 },
+      { "item": "afs_bionic_power_mod", "prob": 20 },
+      { "item": "bio_power_storage", "prob": 25 },
+      { "item": "bio_purifier", "prob": 20 },
+      { "item": "bio_radscrubber", "prob": 20 },
+      { "group": "bionics_sci", "prob": 40 },
+      { "group": "bionics_op", "prob": 30 },
+      { "group": "rad_gear", "prob": 60 },
+      { "group": "ammo_any_batteries_full", "prob": 60 }
+    ]
   }
 ]
