@@ -119,8 +119,9 @@ pub(crate) use items::{after_turn, sun_power, turns, Fuel};
 pub(crate) use items::{renamed, FittedTool, ManualNoise, RobotUse};
 pub use items::{
     AmmoBelt, BatteryStats, ChangeScent, ContainerStats, DelayedTransform, DeployTent, DrugUse,
-    EffectDose, Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap,
-    SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
+    EffectDose, Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, PlaceNpc,
+    RevealMap, SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction,
+    UseActions, UseRule,
 };
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};

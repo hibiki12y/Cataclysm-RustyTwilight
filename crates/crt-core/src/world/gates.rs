@@ -618,3 +618,4 @@ pub const BIONIC_GUN_IMPLANTS: u16 = OPEN; // #727 generic integral gun-implant 
 pub const BIONIC_WIND_GENERATORS: u16 = OPEN; // #729 generic BIONIC_POWER_SOURCE bionics and outdoor wind fuel
 pub const BIONIC_PASSIVE_SLOT_MODS: u16 = OPEN; // passive slot-only mod bionics (e.g. afs_bio_cranialbomb)
 pub const W_CLI_SCENARIO_IMPLANTS: u16 = OPEN; // #751 enable implant rules on CLI --campaign --scenario starts
+pub const ITEMS_PLACE_NPC: u16 = OPEN; // place_npc item use_action (e.g. Aftershock inactive_frankenstein)

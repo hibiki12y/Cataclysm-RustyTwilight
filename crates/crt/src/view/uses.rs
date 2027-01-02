@@ -142,6 +142,7 @@ const QUESTIONS: &[(&str, &str, &str)] = &[
     ),
     ("firestarter", "어디를 밝힙니까?", "Light where?"),
     ("deploy_furn", "어디에 설치합니까?", "Deploy where?"),
+    ("place_npc", "어디에 배치합니까?", "Place where?"),
     ("inscribe", "어디에 씁니까?", "Write where?"),
     ("paint_stuff", "어디에 스프레이를 뿌립니까?", "Spray where?"),
     ("LADDER", "어디에 사다리를 둡니까?", "Put the ladder where?"),
@@ -435,7 +436,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => None,
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
         UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) | UseRule::ChangeScent(_) => None,
-        UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
+        UseRule::DeployFurn { .. } | UseRule::DeployTent(_) | UseRule::PlaceNpc(_) => None,
         UseRule::Bomb(_) => None,
         UseRule::Firestarter(_)
         | UseRule::PocketDimension(_)

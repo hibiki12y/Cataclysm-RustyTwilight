@@ -13,8 +13,8 @@ mod toolmods;
 pub(crate) use actions::renamed;
 pub use actions::{
     AmmoBelt, ChangeScent, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff,
-    FireweaponOn, Instrument, RevealMap, SetTransform, SetTransformed, SkillPractice, Transform,
-    Unpack, UseAction, UseActions, UseRule,
+    FireweaponOn, Instrument, PlaceNpc, RevealMap, SetTransform, SetTransformed, SkillPractice,
+    Transform, Unpack, UseAction, UseActions, UseRule,
 };
 pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};

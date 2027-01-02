@@ -67,6 +67,8 @@ pub enum UseRule {
         furn_type: String,
     },
     DeployTent(Box<DeployTent>),
+    /// `place_npc`: spawn an NPC template (e.g. Aftershock `inactive_frankenstein`).
+    PlaceNpc(Box<PlaceNpc>),
     /// `reveal_map`: show a part of the overmap.
     RevealMap(Box<RevealMap>),
     /// `explosion`: what a lit bomb says while its fuse burns.
@@ -90,6 +92,16 @@ pub enum UseRule {
     /// The data contradicts BN's format. This must not stop campaigns that
     /// never use the action.
     Invalid(String),
+}
+
+/// BN `place_npc_iuse` (`src/iuse_actor.cpp`), used e.g. by Aftershock's
+/// `inactive_frankenstein` to summon an NPC from a template id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PlaceNpc {
+    pub npc_class_id: String,
+    pub summon_msg: Option<String>,
+    pub place_randomly: bool,
+    pub moves: u32,
 }
 
 /// `iuse_pocket_dimension` (`src/iuse_actor.cpp:7516-7531`).
@@ -474,6 +486,12 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
             floor_center: field(value, "floor_center")?,
             door_opened: required(value, "door_opened")?,
             door_closed: required(value, "door_closed")?,
+        })),
+        "place_npc" => UseRule::PlaceNpc(Box::new(PlaceNpc {
+            npc_class_id: required(value, "npc_class_id")?,
+            summon_msg: text(value, "summon_msg"),
+            place_randomly: field(value, "place_randomly")?.unwrap_or(false),
+            moves: u32::try_from(field::<i64>(value, "moves")?.unwrap_or(100)).unwrap_or(100),
         })),
         "change_scent" => UseRule::ChangeScent(Box::new(ChangeScent::read(value)?)),
         "reveal_map" => UseRule::RevealMap(Box::new(RevealMap::read(value)?)),
@@ -913,7 +931,8 @@ mod tests {
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)
                     | UseRule::DeployFurn { .. }
-                    | UseRule::DeployTent(_) => {}
+                    | UseRule::DeployTent(_)
+                    | UseRule::PlaceNpc(_) => {}
                     UseRule::ChangeScent(rule) => {
                         assert!(data.scent_types.contains_key(&rule.scent), "{id}");
                     }

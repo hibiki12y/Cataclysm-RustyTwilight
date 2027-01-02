@@ -1237,6 +1237,7 @@ mod tests {
                 UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return None,
                 UseRule::DeployFurn { .. }
                 | UseRule::DeployTent(_)
+                | UseRule::PlaceNpc(_)
                 | UseRule::DelayedTransform(_)
                 | UseRule::Bomb(_)
                 | UseRule::PocketDimension(_)
@@ -1483,6 +1484,7 @@ mod tests {
                         | UseRule::Firestarter(_)
                         | UseRule::DeployFurn { .. }
                         | UseRule::DeployTent(_)
+                        | UseRule::PlaceNpc(_)
                         | UseRule::DelayedTransform(_)
                         | UseRule::Bomb(_)
                         | UseRule::PocketDimension(_)
