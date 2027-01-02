@@ -228,6 +228,7 @@ pub const ITEMS_BUTCHERY_METHODS: u16 = 3; // I18, I19
 pub const ITEMS_BUTCHERY_YIELDS: u16 = 3; // I18, I19
 pub const ITEMS_CBM_FAULTS: u16 = 8; // a CBM has only fault_bionic_nonsterile
 pub const ITEMS_CBM_INFRESIST: u16 = 12; // INFRESIST of install_bionic_actor::can_use
+pub const ITEMS_CHARGER_TARGETS: u16 = OPEN; // #633 recharge RECHARGE/USE_UPS tools and nested cells on f_charger
 pub const ITEMS_CLOTHING_MODS: u16 = 3; // I11
 pub const ITEMS_CONSTRUCTION_LEVELS_RAMPS: u16 = 3; // I13
 pub const ITEMS_CONSTRUCTION_LEVELS_STAIRS: u16 = 3; // I13
