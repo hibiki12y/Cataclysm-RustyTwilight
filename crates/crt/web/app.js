@@ -1342,6 +1342,33 @@ function rememberNonKoreanLanguage(lang) {
   }
 }
 
+function adoptServerLang(rawLang) {
+  const srvLang = normalizeLocale(rawLang);
+  if (!srvLang) return false;
+  if (prefs.language === null) {
+    activeLang = srvLang;
+    rememberNonKoreanLanguage(activeLang);
+    document.documentElement.lang = htmlLangTag(activeLang);
+  } else if (otherLang === null) {
+    rememberNonKoreanLanguage(srvLang);
+  }
+  return true;
+}
+
+async function adoptLobbyLang() {
+  if (prefs.language !== null || gateway || roomEndpoints.roomId === null) return false;
+  try {
+    const res = await fetch('/api/lobby/status', {
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return false;
+    const st = await res.json();
+    return adoptServerLang(st?.lang);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Switches display language for this connection (supports all 13 BN locales).
  * @param {string} nextLang
@@ -2004,11 +2031,18 @@ function connect() {
     return;
   }
   if (roomEndpoints.invalid || !roomEndpoints.wsPath) {
-    endAccess(
-      isKorean(activeLang)
-        ? '잘못된 방 주소입니다. 로비에서 다시 입장하세요.'
-        : 'Invalid room link. Enter from the lobby.',
-    );
+    const finishInvalid = () => {
+      endAccess(
+        isKorean(activeLang)
+          ? '잘못된 방 주소입니다. 로비에서 다시 입장하세요.'
+          : 'Invalid room link. Enter from the lobby.',
+      );
+    };
+    if (prefs.language === null && !gateway && roomEndpoints.roomId !== null) {
+      adoptLobbyLang().finally(finishInvalid);
+    } else {
+      finishInvalid();
+    }
     return;
   }
   if (reconnectTimer !== null) {
@@ -2062,8 +2096,23 @@ function connect() {
         if (accessEnded || ws !== null) return;
         // No welcome arrives when the owner slot is busy. Keep sign-out
         // available on that page without treating local capacity as logout.
-        if (res.headers.get('X-CRT-Gateway') === '1') gateway = true;
-        if (!gateway && roomEndpoints.roomId !== null && res.status === 404) {
+        if (res.headers?.get?.('X-CRT-Gateway') === '1') gateway = true;
+        let st = null;
+        try {
+          st = await res.json();
+        } catch {
+          // Non-JSON error bodies carry no status payload.
+        }
+        if (accessEnded || ws !== null) return;
+        let gotServerLang = adoptServerLang(st?.lang);
+        const isClosedRoom = !gateway && roomEndpoints.roomId !== null && res.status === 404;
+        const endsAccess = isClosedRoom
+          || Boolean((gateway || res.status !== 503) && accessEndedMessage(res.status, activeLang));
+        if (!gotServerLang && endsAccess && prefs.language === null && !gateway && roomEndpoints.roomId !== null) {
+          gotServerLang = await adoptLobbyLang();
+          if (accessEnded || ws !== null) return;
+        }
+        if (isClosedRoom) {
           endAccess(
             isKorean(activeLang)
               ? '방이 종료되었거나 존재하지 않습니다.'
@@ -2078,15 +2127,6 @@ function connect() {
           return;
         }
         if (res.ok) {
-          const st = await res.json();
-          const srvLang = normalizeLocale(st?.lang);
-          if (prefs.language === null && srvLang) {
-            activeLang = srvLang;
-            rememberNonKoreanLanguage(activeLang);
-            document.documentElement.lang = htmlLangTag(activeLang);
-          } else if (otherLang === null && srvLang) {
-            rememberNonKoreanLanguage(srvLang);
-          }
           if (!opened && requestedRole === 'player' && st?.player_connected === true) {
             playerConflict = true;
             showPlayerConflictBanner();
