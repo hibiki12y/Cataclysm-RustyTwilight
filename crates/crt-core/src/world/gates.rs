@@ -497,6 +497,7 @@ pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_ELECTRIC_REVERSE: u16 = 68; // #560 an enabled electric motor gives full reverse thrust
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
+pub const VEH_UPPER_DECK_TRANSFER_ENGINE: u16 = OPEN; // #583 check lead deck engine state for upper-deck siphoning, pouring, and pumping
 pub const VEH_FUEL_LEAK: u16 = 3; // V17
 pub const VEH_IDLE_CRUISE_LOAD: u16 = 68; // Check the next cruise step after idle fuel is consumed.
 pub const VEH_FUEL_LOAD_SCALING: u16 = 45; // power.rs, drive.rs, save.rs: scale drive fuel demand by acoustics::load and driving skill (#460)

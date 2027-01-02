@@ -217,6 +217,17 @@ impl World<'_> {
         Some((vehicle.parse().ok()?, part.parse().ok()?))
     }
 
+    /// Whether `v` has a running engine for liquid transfer guards.
+    /// From `gates::VEH_UPPER_DECK_TRANSFER_ENGINE`, upper decks consult
+    /// their lead deck so a running lower-deck engine blocks transfers.
+    fn transfer_engine_on(&self, v: &super::Vehicle) -> bool {
+        if self.in_wave(gates::VEH_UPPER_DECK_TRANSFER_ENGINE) {
+            self.lead_deck(v).engine_on
+        } else {
+            v.engine_on
+        }
+    }
+
     /// List direct pumping destinations from vehicle `id`'s tanks into other
     /// nearby vehicle tanks or plumbed fluid-grid tanks (requires a hose).
     pub fn vehicle_pump_options(&self, id: u32) -> Vec<FluidPumpOption> {
@@ -227,7 +238,7 @@ impl World<'_> {
                 && !self.grabbed()
                 && self.nearby(v)
                 && v.speed == 0
-                && !v.engine_on
+                && !self.transfer_engine_on(v)
                 && self.boarded_vehicle().map_or(true, |other| other.id == id)
                 && self.siphon_hose()
         }) else {
@@ -255,7 +266,7 @@ impl World<'_> {
                     || dst.folded_item.is_some()
                     || dst.systems.racked.is_some()
                     || dst.speed != 0
-                    || dst.engine_on
+                    || self.transfer_engine_on(dst)
                     || !self.nearby(dst)
                 {
                     continue;
@@ -455,7 +466,8 @@ impl World<'_> {
         };
         let data = &self.fleet.as_ref().expect("enabled").data;
         let items = self.map.catalog();
-        let hose = !v.engine_on && self.siphon_hose();
+        let engine_on = self.transfer_engine_on(v);
+        let hose = !engine_on && self.siphon_hose();
         // BN retains the receiving stack's poison when topping it up.
         // Neither end may take part without the rules for that hazard.
         let water = self.water_sources_enabled();
@@ -499,7 +511,7 @@ impl World<'_> {
                         });
                     }
                 }
-                if let Some(stack) = self.contents(item).filter(|_| !v.engine_on) {
+                if let Some(stack) = self.contents(item).filter(|_| !engine_on) {
                     let liquid = self.item_id(stack.kind);
                     let available =
                         tank.room(items, def, liquid).min(u32::from(stack.charges)) as u16;

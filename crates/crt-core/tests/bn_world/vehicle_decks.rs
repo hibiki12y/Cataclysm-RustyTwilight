@@ -406,3 +406,245 @@ fn a_bn_vehicle_with_disconnected_decks_is_refused() {
     );
     assert!(err.contains("disconnected vehicle decks"), "{err}");
 }
+
+/// What: upper-deck tank siphoning, pouring, and direct fluid pumping must
+/// consult the lead deck's engine state rather than the upper deck's always-off
+/// `engine_on` field. Why: `decks.rs` enforces `!v.engine_on` on upper decks, so
+/// reading `v.engine_on` bypassed the running-engine guard for upper decks on
+/// both source and destination sides. How: import two adjacent double-decker
+/// buses with gasoline tanks upstairs, start bus 1's engine from its upper
+/// helm, verify transfers are blocked in both directions while running, allowed
+/// once stopped, and keep the pre-gate `v.engine_on` rule on `0.284.0` saves.
+#[test]
+fn upper_deck_transfers_follow_lead_deck_engine_state() {
+    use crt_core::vehicles::{FluidPumpDest, FluidPumpOption, TankOption};
+
+    let (data, maps) = checkout();
+    let part = |id: &str, item: &str, [x, y, z]: [i16; 3]| {
+        json!({"id": id, "base": {"typeid": item},
+            "mount_dx": x, "mount_dy": y, "mount_dz": z})
+    };
+    let make_bus = |name: &str, posy: i32, powered: bool, tank_at: [i16; 3]| {
+        let mut car = bus();
+        car["name"] = json!(name);
+        car["posy"] = json!(posy);
+        car["engine_on"] = json!(false);
+        car["velocity"] = json!(0);
+        let parts = car["parts"].as_array_mut().unwrap();
+        if powered {
+            for at in [[0, 0, 0], [0, 1, 0], [3, 0, 0], [3, 1, 0]] {
+                parts.push(part("wheel_mount_medium", "wheel_mount_medium", at));
+                parts.push(part("wheel", "wheel", at));
+            }
+            parts.retain_mut(|p| {
+                !(p["id"] == "aisle_horizontal"
+                    && p["mount_dx"] == 1
+                    && p["mount_dy"] == 0
+                    && p["mount_dz"] == 1)
+            });
+            let mut seat = part("seat", "seat", [1, 0, 1]);
+            seat["passenger_id"] = json!(1);
+            seat["flags"] = json!(1);
+            parts.push(seat);
+            parts.push(part("controls", "vehicle_controls", [1, 0, 1]));
+            parts.push(part(
+                "controls_electronic",
+                "electronics_controls",
+                [0, 0, 0],
+            ));
+            parts.push(part(
+                "programmable_autopilot",
+                "programmable_autopilot",
+                [0, 0, 0],
+            ));
+            parts.push(part("engine_electric_tiny", "motor_tiny", [0, 0, 0]));
+            let mut cell = part("storage_battery", "storage_battery", [0, 0, 0]);
+            cell["base"]["charges"] = json!(5000);
+            parts.push(cell);
+        }
+        let mut tank = part("tank_small", "jerrycan", tank_at);
+        tank["amount"] = json!(500);
+        tank["base"]["contents"] = json!({"items": [{"typeid": "gasoline", "charges": 500}]});
+        parts.push(tank);
+        car
+    };
+
+    let files = street([-7, -7, 1], [-1, -1, 0]);
+    edit_native(&files, "o.-1.-1", |o| o["npcs"] = json!([]));
+    let mut body = files.body();
+    body["player"]["controlling_vehicle"] = json!(true);
+    body["player"]["worn"] = json!([{"typeid": "backpack_hiking"}]);
+    body["player"]["inv"] = json!([
+        {"typeid": "hose"},
+        {"typeid": "jerrycan"},
+        {"typeid": "bottle_plastic", "contents": {"items": [{"typeid": "gasoline", "charges": 10}]}}
+    ]);
+    files.write("test.sav", body);
+    let bus1 = make_bus("Leader", 5, true, [1, 0, 1]);
+    let bus2 = make_bus("Neighbor", 3, false, [1, 1, 1]);
+    files.map(&json!([{"version": 30, "coordinates": [-1, -1, 0],
+        "terrain": [["t_pavement", 144]], "vehicles": [bus1, bus2]}]));
+    let mut save = BnSave::load_world(&files.0.join("test.sav"), data).unwrap();
+    let mut w = save.build_nearby_with_seed(data, 7).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    w.enable_tank_liquids().unwrap();
+    save.populate_nearby_drawing(&mut w, maps, 7).unwrap();
+    let mut fresh = w.clone();
+    let mut old_save_json: Value = serde_json::to_value(&save).unwrap();
+    save.send_upstairs(&mut w, Some(maps));
+
+    let upper1 = w.vehicle_at(w.player()).unwrap().id;
+    let upper2 = w
+        .vehicles()
+        .find(|v| v.zone == w.active_zone() && v.is_upper_deck() && v.id != upper1)
+        .unwrap()
+        .id;
+    let tank1 = w
+        .vehicle(upper1)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "tank_small")
+        .unwrap();
+    let tank2 = w
+        .vehicle(upper2)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "tank_small")
+        .unwrap();
+    assert!(w.vehicle_fluid_pump_enabled());
+
+    // Start the lower-deck engine from the upper helm.
+    w.vehicle_action(upper1, VehicleAction::Start).unwrap();
+    assert!(w.lead_deck(w.vehicle(upper1).unwrap()).engine_on);
+    assert!(!w.vehicle(upper1).unwrap().engine_on);
+
+    let tank_opts = w.vehicle_tank_options(upper1);
+    let pump_out = w.vehicle_pump_options(upper1);
+    assert!(
+        tank_opts.is_empty(),
+        "running lower deck must block upper-deck tank options: {tank_opts:?}"
+    );
+    assert!(
+        pump_out.is_empty(),
+        "running lower deck must block upper-deck pump-out options: {pump_out:?}"
+    );
+    let jerrycan = w
+        .instances()
+        .find(|i| i.position.is_none() && w.item_id(i.kind) == "jerrycan")
+        .unwrap()
+        .id;
+    let forged_tank = TankOption {
+        part: tank1,
+        item: jerrycan,
+        liquid: "gasoline".into(),
+        drain: true,
+        available: 1,
+    };
+    let forged_pump = FluidPumpOption {
+        part: tank1,
+        liquid: "gasoline".into(),
+        dest: FluidPumpDest::Vehicle {
+            vehicle: upper2,
+            part: tank2,
+        },
+        available: 1,
+    };
+    assert!(w.vehicle_tank_action(upper1, forged_tank, 1).is_err());
+    assert!(w.vehicle_pump_action(upper1, forged_pump, 1).is_err());
+    assert_eq!(w.vehicle(upper1).unwrap().parts[tank1].charges, 500);
+
+    // Pre-gate 0.284.0 saves retain the legacy `v.engine_on` behavior.
+    let mut old_snap: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    old_snap["wave"] = json!(crt_core::Wave::of_release("0.284.0").unwrap());
+    let old_snap = serde_json::from_value(old_snap).unwrap();
+    old_save_json["wave"] = json!(crt_core::Wave::of_release("0.284.0").unwrap());
+    let old_save: BnSave = serde_json::from_value(old_save_json).unwrap();
+    let mut old = old_save.build_nearby_with_seed(data, 7).unwrap();
+    old.import_bn_save(&old_save).unwrap();
+    old.enable_vehicles(data.vehicle_catalog().unwrap(), old_save.calendar())
+        .unwrap();
+    old.enable_tank_liquids().unwrap();
+    old_save.populate_nearby_drawing(&mut old, maps, 7).unwrap();
+    old.redraw_native_areas(&old_snap, maps).unwrap();
+    old.restore_snapshot(&old_snap, |_| unreachable!()).unwrap();
+    assert!(old.lead_deck(old.vehicle(upper1).unwrap()).engine_on);
+    assert!(!old.vehicle(upper1).unwrap().engine_on);
+    assert!(!old.vehicle_tank_options(upper1).is_empty());
+    assert!(!old.vehicle_pump_options(upper1).is_empty());
+
+    // Stop the engine from the upper helm and check transfers work again.
+    w.vehicle_action(upper1, VehicleAction::Stop).unwrap();
+    assert!(!w.lead_deck(w.vehicle(upper1).unwrap()).engine_on);
+    let stopped_tank = w.vehicle_tank_options(upper1);
+    assert!(stopped_tank.iter().any(|o| o.drain));
+    assert!(stopped_tank.iter().any(|o| !o.drain));
+    assert!(!w.vehicle_pump_options(upper1).is_empty());
+
+    // Confirm pumping INTO `upper1` works when stopped and is blocked when
+    // `upper1`'s lower deck has `engine_on == true` (e.g. another driver left it running).
+    w.vehicle_action(upper1, VehicleAction::Exit).unwrap();
+    assert!(w.boarded_vehicle().is_none());
+    for _ in 0..2 {
+        if w.vehicle_at(w.player()).map(|v| v.id) == Some(upper2) {
+            break;
+        }
+        assert_eq!(
+            w.apply(crt_core::Action::Step(Direction::North)),
+            crt_core::Outcome::Moved
+        );
+    }
+    assert_eq!(w.vehicle_at(w.player()).map(|v| v.id), Some(upper2));
+    assert!(w
+        .vehicle_pump_options(upper2)
+        .iter()
+        .any(|o| matches!(o.dest, FluidPumpDest::Vehicle { vehicle, .. } if vehicle == upper1)));
+    let mut running_snap: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let lower1 = w.lead_deck(w.vehicle(upper1).unwrap()).id;
+    let lower = running_snap["vehicles"]["vehicles"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| v["id"] == lower1)
+        .unwrap();
+    lower["engine_on"] = json!(true);
+    lower["systems"]["autopilot"] = json!({"mode": "follow", "follow_distance": 2});
+    let running_snap = serde_json::from_value(running_snap).unwrap();
+    fresh.redraw_native_areas(&running_snap, maps).unwrap();
+    fresh
+        .restore_snapshot(&running_snap, |_| unreachable!())
+        .unwrap();
+    let mut running = fresh;
+    assert!(
+        running
+            .lead_deck(running.vehicle(upper1).unwrap())
+            .engine_on
+    );
+    let pump_in = running
+        .vehicle_pump_options(upper2)
+        .into_iter()
+        .filter(|o| matches!(o.dest, FluidPumpDest::Vehicle { vehicle, .. } if vehicle == upper1))
+        .collect::<Vec<_>>();
+    assert!(
+        pump_in.is_empty(),
+        "running lower deck must block pumping into upper deck: {pump_in:?}"
+    );
+    assert!(running
+        .vehicle_pump_action(
+            upper2,
+            FluidPumpOption {
+                part: tank2,
+                liquid: "gasoline".into(),
+                dest: FluidPumpDest::Vehicle {
+                    vehicle: upper1,
+                    part: tank1,
+                },
+                available: 1,
+            },
+            1,
+        )
+        .is_err());
+}
