@@ -221,19 +221,34 @@ impl Operations {
 }
 
 impl Bionics {
-    fn linked_switches<'a>(&'a self, data: &Catalog, b: &'a Bionic, remove: bool) -> &'a [String] {
+    fn linked_switches(&self, data: &Catalog, b: &Bionic, remove: bool) -> Vec<String> {
         if data.added_bionic(b, self.wave).is_some()
             || self.module_rules().scenario_start
                 && matches!(b.id.as_str(), "bio_reactor" | "bio_advreactor")
         {
-            &b.extras.included_bionics
+            b.extras.included_bionics.clone()
+        } else if self
+            .wave
+            .is_some_and(|w| w.reaches(gates::BIONIC_SCENARIO_SURGERY))
+        {
+            let rules = self.module_rules();
+            b.extras
+                .included_bionics
+                .iter()
+                .filter(|other| {
+                    data.bionic(other)
+                        .is_some_and(|o| Self::module_supported(data, o, rules, self.wave))
+                })
+                .cloned()
+                .collect()
         } else if remove {
             self.surgery
                 .as_ref()
                 .and_then(|ops| ops.starter_links.get(&b.id))
-                .map_or(&[], Vec::as_slice)
+                .cloned()
+                .unwrap_or_default()
         } else {
-            &[]
+            Vec::new()
         }
     }
 
@@ -241,7 +256,7 @@ impl Bionics {
     /// of other installed devices. Clamp storage only after a real removal.
     fn change_module(&mut self, data: &Catalog, id: &str, remove: bool) -> Result<()> {
         let b = data.bionic(id).context("unknown CBM")?;
-        let included = self.linked_switches(data, b, remove).to_vec();
+        let included = self.linked_switches(data, b, remove);
         if remove {
             ensure!(b.can_uninstall != Some(false), "permanent CBM");
             if id == super::shotgun::ID {
@@ -522,9 +537,15 @@ impl<'a> World<'a> {
         if name == "bio_geiger" && !self.radiation_enabled() {
             return None;
         }
+        let state = self.bionics.as_ref()?;
+        let extended = self.in_wave(gates::BIONIC_SCENARIO_SURGERY);
         data.bionic(name).filter(|b| {
-            (data.bionic_support(b, self.wave())
-                || self.parasites_enabled() && b.food_parasite_immune
+            (if extended {
+                Bionics::module_supported(data, b, state.module_rules(), self.wave())
+                    || state.social.contains(&b.id)
+            } else {
+                data.bionic_support(b, self.wave())
+            } || self.parasites_enabled() && b.food_parasite_immune
                 || self.fungal_infections_enabled() && b.taste_blocker())
                 && difficulty(data, &def.id).is_ok()
         })
@@ -1080,6 +1101,335 @@ mod tests {
         assert!(with_eye.surgery_preview("bio_eye_test", true)?.compatible);
         let old = make(crate::Wave::of_release("0.234.0").unwrap(), &[])?;
         assert!(old.surgery_preview("bio_eye_test", false)?.compatible);
+        Ok(())
+    }
+
+    fn surgical_clinic(
+        wave: Wave,
+        ids: &[&str],
+        starter: bool,
+        traits: &[&str],
+    ) -> Result<World<'static>> {
+        let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
+        let mut w = World::new(map.build(data())?, Point { x: 0, y: 0 })?;
+        w.enable_wave(wave)?;
+        let player = Survivor::new(data());
+        w.set_survivor(player)?;
+        w.enable_injuries()?;
+        w.enable_combat()?;
+        w.seed_combat(4);
+        w.enable_ranged()?;
+        w.enable_needs()?;
+        w.enable_disease_progression()?;
+        w.enable_parasites()?;
+        w.enable_mutations(traits)?;
+        w.enable_training(&crate::character::CharacterProfile::valley(player, 0))?;
+        for skill in ["firstaid", "computer", "electronics", "mechanics"] {
+            w.training.as_mut().unwrap().skills.insert(skill.into(), 10);
+        }
+        if starter {
+            w.enable_starting_surgery(ids, 20)?;
+        } else {
+            w.enable_surgery(ids, 100_000, 20)?;
+        }
+        for item in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+            w.place_single_by_id(Point { x: 1, y: 0 }, item)?;
+        }
+        Ok(w)
+    }
+
+    /// What: Implemented scenario CBMs (`bio_shotgun`, `bio_adrenaline`,
+    /// `bio_alarm`, `bio_remote`, `bio_shock`, `bio_electrosense`, plus other
+    /// scenario/starter and wave-supported CBMs) are recognized by
+    /// `World::implant_item`, compatible in `surgery_preview`, installable via
+    /// surgery in a `Wave::CURRENT` `enable_surgery` campaign, usable once
+    /// installed, and survive snapshot round-trip.
+    /// Why: Issue #674 — `World::implant_item` omitted scenario modules,
+    /// `passive_dialogue` CBMs, and wave-supported CBMs, and `enable_surgery`
+    /// kept `scenario_start` disabled for surgery operations.
+    /// How: Carry each CBM in a trained Autodoc clinic on `Wave::CURRENT`,
+    /// verify `implant_item`, `surgery_preview`, `install_bionic`, post-install
+    /// activation/use (including `bio_electrosense`'s linked voltmeter without
+    /// unimplemented `bio_electrosense_bscanner`), and `restore_snapshot`.
+    #[test]
+    fn scenario_cbms_install_and_operate_via_surgery() -> Result<()> {
+        let scenario_ids = [
+            "bio_shotgun",
+            "bio_adrenaline",
+            "bio_alarm",
+            "bio_remote",
+            "bio_shock",
+            "bio_electrosense",
+            "bio_blood_anal",
+            "bio_reactoroverride",
+            "afs_bio_dopamine_stimulators",
+            "bio_soporific",
+            "bio_shock_absorber",
+            "bio_memory",
+            "bio_synaptic_regen",
+            "bio_face_mask",
+        ];
+        let wave_ids = [
+            "bio_laser",
+            "bio_ads",
+            "bio_ears",
+            "bio_sunglasses",
+            "bio_ups",
+            "bio_lockpick",
+            "bio_fingerhack",
+            "bio_eye_optic",
+            "bio_power_armor_interface",
+            "bio_infolink",
+            "bio_minirose",
+        ];
+        for id in scenario_ids.into_iter().chain(wave_ids) {
+            let start = || -> Result<(World<'static>, u64)> {
+                let mut w = surgical_clinic(
+                    Wave::CURRENT,
+                    &["bio_power_storage", "bio_painkiller"],
+                    false,
+                    &[],
+                )?;
+                let item = w.give_starting_item(data().item_kind(id).unwrap())?;
+                Ok((w, item))
+            };
+            let (mut w, item) = start()?;
+            let bionic = w
+                .implant_item(item)
+                .unwrap_or_else(|| panic!("expected implant_item to accept {id}"));
+            assert_eq!(bionic.id, id);
+            assert!(
+                w.surgery_preview(id, false)?.compatible,
+                "expected surgery_preview compatible for {id}"
+            );
+            assert!(w.install_bionic(item)?, "install interrupted for {id}");
+            assert!(w.has_bionic(id), "expected {id} installed");
+            assert!(w.instance(item).is_none(), "expected {id} item consumed");
+
+            match id {
+                "bio_shotgun" => {
+                    assert!(w.bionic_switchable(bionic));
+                    w.set_bionic(id, true)?;
+                    assert!(w.implant_weapon().is_some());
+                }
+                "bio_adrenaline" => {
+                    assert_eq!(w.bionic_use(id), Some(super::super::BionicAim::None));
+                    w.use_bionic(id, None)?;
+                    assert!(w.native_modifier_active("adrenaline"));
+                }
+                "bio_alarm" | "bio_shock" => {
+                    assert!(w.bionic_switchable(bionic));
+                    w.set_bionic(id, true)?;
+                    assert!(w.bionic_active(id));
+                }
+                "bio_remote" => {
+                    assert!(w.bionic_switchable(bionic));
+                }
+                "bio_electrosense" => {
+                    assert!(w.bionic_switchable(bionic));
+                    assert!(w.has_bionic("bio_electrosense_voltmeter"));
+                    assert!(!w.has_bionic("bio_electrosense_bscanner"));
+                    w.set_bionic(id, true)?;
+                    assert!(w.bionic_active(id));
+                }
+                "bio_blood_anal" => {
+                    assert!(w.has_blood_analyzer());
+                    assert!(w.bionic_runs(bionic));
+                    w.analyze_blood_implant()?;
+                }
+                "bio_ears" => {
+                    assert!(w.has_bionic("bio_earplugs"));
+                }
+                "bio_sunglasses" => {
+                    assert!(w.has_bionic("bio_blindfold"));
+                }
+                _ => {}
+            }
+
+            let saved = serde_json::to_value(w.snapshot()?)?;
+            let (mut fresh, _) = start()?;
+            fresh.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
+            assert_eq!(saved, serde_json::to_value(fresh.snapshot()?)?, "{id}");
+
+            if id == "bio_electrosense" {
+                assert!(w.uninstall_bionic("bio_electrosense_voltmeter").is_err());
+                assert!(w.uninstall_bionic(id)?.unwrap().success);
+                assert!(!w.has_bionic(id));
+                assert!(!w.has_bionic("bio_electrosense_voltmeter"));
+            }
+        }
+        Ok(())
+    }
+
+    /// What: Removing starting scenario CBMs (`bio_shotgun`, `bio_adrenaline`,
+    /// `bio_face_mask`, `bio_electrosense`) from a BN scenario-start character
+    /// produces a carried CBM item that can be reinstalled via `0I` surgery
+    /// when `INFRESIST` allows nonsterile installs, and remains blocked without
+    /// `INFRESIST` until sterilized.
+    /// Why: Issue #674 step 4 — removing already-working starting CBMs in a BN
+    /// scenario start left them permanently unreinstallable.
+    /// How: Start with `enable_starting_surgery` and `INFRESIST`, uninstall
+    /// each CBM, pick up the recovered item, reinstall via `install_bionic`,
+    /// and verify snapshot round-trip; separately check nonsterile rejection
+    /// without `INFRESIST`.
+    #[test]
+    fn scenario_start_removed_cbms_can_be_reinstalled_via_surgery() -> Result<()> {
+        let initial = &[
+            "bio_power_storage",
+            "bio_painkiller",
+            "bio_shotgun",
+            "bio_adrenaline",
+            "bio_face_mask",
+            "bio_electrosense",
+            "bio_electrosense_voltmeter",
+        ];
+        for id in [
+            "bio_shotgun",
+            "bio_adrenaline",
+            "bio_face_mask",
+            "bio_electrosense",
+        ] {
+            let start = || surgical_clinic(Wave::CURRENT, initial, true, &["INFRESIST"]);
+            let mut w = start()?;
+            let removed = w.uninstall_bionic(id)?.unwrap();
+            assert!(removed.success, "expected removal of {id} to succeed");
+            assert!(!w.has_bionic(id));
+            let recovered = removed.recovered.unwrap();
+            assert!(matches!(
+                w.apply(crate::Action::Pickup(recovered)),
+                crate::Outcome::PickedUp(_)
+            ));
+            assert!(w.nonsterile_cbm(recovered));
+            let bionic = w
+                .implant_item(recovered)
+                .unwrap_or_else(|| panic!("expected reinstallable {id} with INFRESIST"));
+            assert_eq!(bionic.id, id);
+            assert!(w.install_bionic(recovered)?);
+            assert!(w.has_bionic(id));
+            let saved = serde_json::to_value(w.snapshot()?)?;
+            let mut fresh = start()?;
+            fresh.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
+            assert_eq!(saved, serde_json::to_value(fresh.snapshot()?)?, "{id}");
+        }
+
+        // Without INFRESIST, a recovered nonsterile scenario CBM stays blocked.
+        let mut plain = surgical_clinic(Wave::CURRENT, initial, true, &[])?;
+        let removed = plain.uninstall_bionic("bio_shotgun")?.unwrap();
+        assert!(removed.success);
+        let recovered = removed.recovered.unwrap();
+        assert!(matches!(
+            plain.apply(crate::Action::Pickup(recovered)),
+            crate::Outcome::PickedUp(_)
+        ));
+        assert!(plain.implant_item(recovered).is_none());
+        assert!(plain.install_bionic(recovered).is_err());
+        Ok(())
+    }
+
+    /// What: Truly unimplemented CBMs stay rejected by `implant_item` and
+    /// `install_bionic`; pre-gate (`0.284.0`) saves preserve prior rejection;
+    /// surgical worlds without `implant_rules()` still reject scenario modules;
+    /// and forging a scenario CBM into a snapshot without surgery is refused.
+    /// Why: Issue #674 — only implemented CBMs should become installable, and
+    /// older replays and checkpoint integrity must remain intact.
+    /// How: Check every unimplemented CBM on `Wave::CURRENT`, check the six
+    /// headline scenario CBMs on `0.284.0` and on the base catalog without
+    /// `enable_implant_rules()`, and mutate a snapshot's `installed` map.
+    #[test]
+    fn unimplemented_cbms_and_pre_gate_waves_remain_rejected() -> Result<()> {
+        let unimplemented = [
+            "afs_bio_linguistic_coprocessor",
+            "afs_bio_missiles",
+            "bio_blaster",
+            "bio_emp",
+            "bio_emp_armgun",
+            "bio_furnace",
+            "bio_heat_absorb",
+            "bio_membrane",
+            "bio_meteorologist",
+            "bio_ods",
+            "bio_perpetual_test",
+            "bio_portal_tap",
+            "bio_resonator",
+            "bio_scent_vision",
+            "bio_watch",
+            "bio_wings",
+            "debug_bio_fuel_cell",
+        ];
+        for starter in [false, true] {
+            let mut w = surgical_clinic(
+                Wave::CURRENT,
+                &["bio_power_storage", "bio_painkiller"],
+                starter,
+                &[],
+            )?;
+            for id in unimplemented {
+                let item = w.give_starting_item(data().item_kind(id).unwrap())?;
+                assert!(
+                    w.implant_item(item).is_none(),
+                    "unimplemented {id} accepted (starter={starter})"
+                );
+                assert!(
+                    w.install_bionic(item).is_err(),
+                    "unimplemented {id} installed (starter={starter})"
+                );
+            }
+        }
+
+        // Pre-gate wave 0.284.0 keeps legacy `implant_item` rejection so older replays stay stable.
+        let pre_gate = Wave::of_release("0.284.0").unwrap();
+        let headline = [
+            "bio_shotgun",
+            "bio_adrenaline",
+            "bio_alarm",
+            "bio_remote",
+            "bio_shock",
+            "bio_electrosense",
+            "bio_face_mask",
+        ];
+        for starter in [false, true] {
+            let mut old = surgical_clinic(pre_gate, &["bio_power_storage"], starter, &[])?;
+            for id in headline {
+                let item = old.give_starting_item(data().item_kind(id).unwrap())?;
+                assert!(
+                    old.implant_item(item).is_none(),
+                    "pre-gate 0.284.0 unexpectedly accepted {id} (starter={starter})"
+                );
+            }
+        }
+
+        // Surgical worlds without `implant_rules()` (`--surgery-kit`) still reject scenario modules.
+        let plain = crate::catalog::checkout::data();
+        let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
+        let mut no_rules = World::new(map.build(plain)?, Point { x: 0, y: 0 })?;
+        no_rules.enable_wave(Wave::CURRENT)?;
+        no_rules.set_survivor(Survivor::new(plain))?;
+        no_rules.enable_injuries()?;
+        no_rules.enable_combat()?;
+        no_rules.enable_surgery(&["bio_power_storage"], 100_000, 20)?;
+        for id in [
+            "bio_shotgun",
+            "bio_adrenaline",
+            "bio_alarm",
+            "bio_remote",
+            "bio_shock",
+            "bio_electrosense",
+        ] {
+            let item = no_rules.give_starting_item(plain.item_kind(id).unwrap())?;
+            assert!(
+                no_rules.implant_item(item).is_none(),
+                "without implant_rules, {id} should remain rejected"
+            );
+        }
+
+        // Forging a scenario CBM into a snapshot without a surgery event must still fail restore.
+        let start = || surgical_clinic(Wave::CURRENT, &["bio_power_storage"], false, &[]);
+        let w = start()?;
+        let mut forged = serde_json::to_value(w.snapshot()?)?;
+        forged["bionics"]["installed"]["bio_shotgun"] = json!(1);
+        assert!(start()?
+            .restore_snapshot(&serde_json::from_value(forged)?, |_| unreachable!())
+            .is_err());
         Ok(())
     }
 }

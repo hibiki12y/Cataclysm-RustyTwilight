@@ -135,6 +135,7 @@ pub const B_VEHICLE_PARTS: u16 = 3; // B09
 pub const B_WORLD_OPTIONS: u16 = 3; // B14
 pub const BIONIC_ENCHANTMENTS: u16 = 30; // #230 installed bionic enchantments
 pub const BIONIC_LEARNED_SPELLS: u16 = 32; // #282 bionic learned_spells teach/forget on install/removal
+pub const BIONIC_SCENARIO_SURGERY: u16 = OPEN; // #674 allow installing implemented scenario and wave CBMs via surgery
 pub const ENCHANTMENT_BONUS_DODGE: u16 = 32; // #283 BONUS_DODGE enchantment on dodge attempts
 pub const ENCHANTMENT_CLIMATE_CONTROL: u16 = 32; // #284 CLIMATE_CONTROL* enchantments in thermal tick
 pub const ENCHANTMENT_MOVE_COST: u16 = 45; // MOVE_COST enchantment values (Arcana/MagicalNights/Aftershock)
