@@ -139,6 +139,20 @@ impl World<'_> {
             ),
             traits: self.craft_traits(),
             body: self.speed() as f32 / 100.,
+            game_option: self.craft_game_option(),
+        }
+    }
+
+    /// World option `CRAFTING_SPEED_MULT`: `9999.0` for `0` (instant),
+    /// otherwise `100.0 / setting`. Gated on `ITEMS_CRAFTING_SPEED_MULT` so
+    /// saves from earlier waves replay with their original duration.
+    fn craft_game_option(&self) -> f32 {
+        if !self.in_wave(crate::world::gates::ITEMS_CRAFTING_SPEED_MULT) {
+            return 1.;
+        }
+        match self.world_options().crafting {
+            0 => 9999.,
+            percent => 100. / f32::from(percent),
         }
     }
 
@@ -352,5 +366,238 @@ mod tests {
                 "{morale} {skills:?}: {speed}"
             );
         }
+    }
+
+    fn speed_catalog(tag: &str, extra: &[serde_json::Value]) -> crate::Catalog {
+        let mut rows = vec![
+            serde_json::json!({"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]}),
+            serde_json::json!({"type":"terrain","id":"t_cellar","name":"cellar","symbol":".","move_cost":2,"roof":"t_floor","flags":["TRANSPARENT","FLAT"]}),
+            serde_json::json!({"type":"furniture","id":"f_table","name":"table","symbol":"T","move_cost_mod":2,"flags":["TRANSPARENT"],
+                "workbench":{"multiplier":1.25,"mass":"200 kg","volume":"75L"}}),
+            serde_json::json!({"type":"GENERIC","id":"plank","weight":"1 g","volume":"1 ml"}),
+            serde_json::json!({"type":"GENERIC","id":"box","weight":"1 g","volume":"1 ml"}),
+            serde_json::json!({"type":"recipe","result":"box","id_suffix":"easy","time":"1 m","skill_used":"fabrication",
+                "components":[[["plank",1]]]}),
+            serde_json::json!({"type":"recipe","result":"box","id_suffix":"long","time":"90 m","skill_used":"fabrication",
+                "components":[[["plank",1]]]}),
+            serde_json::json!({"type":"recipe","result":"box","id_suffix":"fine","time":"1 m","skill_used":"fabrication","difficulty":3,
+                "flags":["BLIND_IMPOSSIBLE"],"components":[[["plank",1]]]}),
+        ];
+        rows.extend(extra.iter().cloned());
+        let dir = std::env::temp_dir().join(format!("crt-craftspd-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("speed.json");
+        std::fs::write(&file, serde_json::Value::Array(rows).to_string()).unwrap();
+        let data = crate::Catalog::load_for_mission(&dir).unwrap();
+        data.recipe_catalog().unwrap();
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        data
+    }
+
+    fn speed_world<'a>(
+        data: &'a crate::Catalog,
+        wave: crate::Wave,
+        floor: &str,
+        hour: u8,
+        table: bool,
+    ) -> World<'a> {
+        let mut spec = serde_json::json!({"rows":[".T.."],"fill_ter":floor});
+        if table {
+            spec["furniture"] = serde_json::json!({"T": "f_table"});
+        } else {
+            spec["terrain"] = serde_json::json!({"T": floor});
+        }
+        let spec: crate::MapSpec = serde_json::from_value(spec).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(data), 0);
+        profile.skills.insert("fabrication".into(), 3);
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_senses(crate::Calendar::new(0, hour, 30).unwrap())
+            .unwrap();
+        w.enable_wave(wave).unwrap();
+        w.place_item_by_id(Point { x: 1, y: 0 }, "plank", 10)
+            .unwrap();
+        w
+    }
+
+    /// What: `CRAFTING_SPEED_MULT` scales Wave 2+ `craft_speed`, `craft_availability`,
+    /// `craft_preview`, and actual `craft` duration across `0`, `50`, `100`, `200`, and `1000`.
+    /// Why: Wave 2+ crafting previously ignored `World::world_options().crafting` (#662).
+    /// How: configure each setting on a Wave::CURRENT world and compare rate, preview,
+    /// availability, and completed elapsed moves, including a 90m craft at `0` with and without a bench.
+    #[test]
+    fn crafting_speed_mult_scales_wave2_speed_preview_availability_and_work() {
+        let data = speed_catalog("scale", &[]);
+        let recipes = data.recipe_catalog().unwrap();
+        for (setting, expected_opt, expected_rate, expected_moves) in [
+            (0_u16, 9999.0_f32, 99_990_000_u32, 1_u32),
+            (50, 2.0, 20_000, 3_000),
+            (100, 1.0, 10_000, 6_000),
+            (200, 0.5, 5_000, 12_000),
+            (1000, 0.1, 1_000, 60_000),
+        ] {
+            let mut w = speed_world(&data, crate::Wave::CURRENT, "t_floor", 12, false);
+            w.set_world_setting(crate::WorldSetting::Crafting, setting)
+                .unwrap();
+            let speed = w.craft_speed(recipes, "box_easy", 1).unwrap();
+            assert!(
+                (speed.game_option - expected_opt).abs() < 1e-5,
+                "setting={setting}"
+            );
+            assert_eq!(speed.rate(), expected_rate, "setting={setting}");
+            assert_eq!(speed.time(6_000), expected_moves, "setting={setting}");
+            let avail = w.craft_availability(recipes, "box_easy", 1).unwrap();
+            assert_eq!(avail.moves, expected_moves, "setting={setting}");
+            let preview = w.craft_preview(recipes, "box_easy", 1).unwrap();
+            assert_eq!(preview.moves, expected_moves, "setting={setting}");
+            let report = w.craft(recipes, "box_easy", 1).unwrap();
+            assert!(report.completed, "setting={setting}");
+            assert_eq!(report.moves, expected_moves, "setting={setting}");
+            assert_eq!(
+                w.elapsed_moves(),
+                u64::from(expected_moves),
+                "setting={setting}"
+            );
+        }
+
+        // At CRAFTING_SPEED_MULT=0 (9999x), a 90m (540_000 move) recipe matches Wave 1
+        // craft_time(540_000) == 55 moves in hands, and scales further on a 1.25x workbench.
+        let mut bare = speed_world(&data, crate::Wave::CURRENT, "t_floor", 12, false);
+        bare.set_world_setting(crate::WorldSetting::Crafting, 0)
+            .unwrap();
+        assert_eq!(bare.craft_time(540_000), 55);
+        let report = bare.craft(recipes, "box_long", 1).unwrap();
+        assert_eq!((report.moves, report.completed), (55, true));
+
+        let mut bench = speed_world(&data, crate::Wave::CURRENT, "t_floor", 12, true);
+        bench
+            .set_world_setting(crate::WorldSetting::Crafting, 0)
+            .unwrap();
+        let speed = bench.craft_speed(recipes, "box_long", 1).unwrap();
+        assert_eq!(speed.rate(), 124_987_500);
+        let report = bench.craft(recipes, "box_long", 1).unwrap();
+        assert_eq!((report.moves, report.completed), (44, true));
+    }
+
+    /// What: startup `CRAFTING_SPEED_MULT` applies in Wave::CURRENT, mid-craft changes
+    /// round-trip across snapshots (including `worked > total` at slow speeds), and
+    /// pre-gate `0.284.0` worlds keep their original Wave 2 duration for replay stability.
+    /// Why: new campaigns read `CRAFTING_SPEED_MULT` via `NativeOptions::of_new_world`,
+    /// players may change `WorldSetting::Crafting` mid-craft, and older saves must replay identically.
+    /// How: test an `EXTERNAL_OPTION` catalog on `Wave::CURRENT` vs `0.284.0`, and pause/save/resume
+    /// a craft while switching `CRAFTING_SPEED_MULT` from `1000` to `50`.
+    #[test]
+    fn crafting_speed_mult_from_world_options_mid_craft_change_and_pre_gate() {
+        let startup = speed_catalog(
+            "startup",
+            &[serde_json::json!({
+                "type":"EXTERNAL_OPTION",
+                "name":"CRAFTING_SPEED_MULT",
+                "stype":"int",
+                "value":50
+            })],
+        );
+        let recipes = startup.recipe_catalog().unwrap();
+
+        let mut cur = speed_world(&startup, crate::Wave::CURRENT, "t_floor", 12, false);
+        assert_eq!(
+            cur.craft_speed(recipes, "box_easy", 1).unwrap().rate(),
+            20_000
+        );
+        let report = cur.craft(recipes, "box_easy", 1).unwrap();
+        assert_eq!((report.moves, report.completed), (3_000, true));
+
+        let pre_wave = crate::Wave::of_release("0.284.0").unwrap();
+        let mut old = speed_world(&startup, pre_wave, "t_floor", 12, false);
+        assert_eq!(
+            old.craft_speed(recipes, "box_easy", 1).unwrap().rate(),
+            10_000
+        );
+        let report = old.craft(recipes, "box_easy", 1).unwrap();
+        assert_eq!((report.moves, report.completed), (6_000, true));
+
+        // Pause at CRAFTING_SPEED_MULT=1000 after 10_000 moves (> 6_000 base), reload,
+        // switch to 50 (2x speed), and complete the remaining 5_000 nominal moves in 2_500 moves.
+        let mut w = speed_world(&startup, crate::Wave::CURRENT, "t_floor", 12, false);
+        w.set_world_setting(crate::WorldSetting::Crafting, 1000)
+            .unwrap();
+        let first = w.craft_for(recipes, "box_easy", 1, 10_000).unwrap();
+        assert_eq!((first.moves, first.completed), (10_000, false));
+        let job = w.current_craft().unwrap().clone();
+        assert_eq!(job.worked, 10_000);
+        assert_eq!(w.craft_remaining(&job), 50_000);
+
+        let snap = w.snapshot().unwrap();
+        let mut resumed = speed_world(&startup, crate::Wave::CURRENT, "t_floor", 12, false);
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(
+            resumed.craft_remaining(resumed.current_craft().unwrap()),
+            50_000
+        );
+        resumed
+            .set_world_setting(crate::WorldSetting::Crafting, 50)
+            .unwrap();
+        assert_eq!(
+            resumed.craft_remaining(resumed.current_craft().unwrap()),
+            2_500
+        );
+        let rest = resumed.craft(recipes, "box_easy", 1).unwrap();
+        assert_eq!((rest.moves, rest.completed), (2_500, true));
+        assert_eq!(resumed.elapsed_moves(), 12_500);
+    }
+
+    /// What: `CRAFTING_SPEED_MULT` respects BN's stop conditions (`Dark`, `Morale`):
+    /// instant (`0`) never bypasses darkness, slow (`1000`) alone does not stop normal morale,
+    /// and slow (`1000`) combined with `morale <= 0.33` triggers `CraftStop::Morale`.
+    /// Why: matches BN `crafting_speed_multiplier` (`src/crafting.cpp`).
+    /// How: test dark cellar at `0`, `-55` morale at `100` vs `1000`, and `-100` morale at `0`.
+    #[test]
+    fn crafting_speed_mult_preserves_bn_stop_thresholds() {
+        let data = speed_catalog("stops", &[]);
+        let recipes = data.recipe_catalog().unwrap();
+
+        let mut dark = speed_world(&data, crate::Wave::CURRENT, "t_cellar", 0, false);
+        dark.set_world_setting(crate::WorldSetting::Crafting, 0)
+            .unwrap();
+        assert_eq!(
+            dark.craft_speed(recipes, "box_fine", 1).unwrap().stop(),
+            Some(crate::crafting::CraftStop::Dark)
+        );
+        assert_eq!(
+            dark.craft(recipes, "box_fine", 1).unwrap_err().to_string(),
+            "too dark to craft"
+        );
+
+        let mut sad = speed_world(&data, crate::Wave::CURRENT, "t_floor", 12, false);
+        sad.adjust_morale(-55);
+        // At default 100%, morale_speed = 1/3.2 = 0.3125 (<= 0.33) and ability = 0.3125 (> 0.2).
+        assert_eq!(
+            sad.craft_speed(recipes, "box_fine", 1).unwrap().stop(),
+            None
+        );
+        // At CRAFTING_SPEED_MULT=1000 (0.1x), ability = 0.03125 <= 0.2 with morale <= 0.33 -> Morale stop.
+        sad.set_world_setting(crate::WorldSetting::Crafting, 1000)
+            .unwrap();
+        assert_eq!(
+            sad.craft_speed(recipes, "box_fine", 1).unwrap().stop(),
+            Some(crate::crafting::CraftStop::Morale)
+        );
+        assert_eq!(
+            sad.craft(recipes, "box_fine", 1).unwrap_err().to_string(),
+            "morale is too low to craft"
+        );
+
+        // Hard morale floor (<= 0.2) still stops even at instant CRAFTING_SPEED_MULT=0.
+        let mut despair = speed_world(&data, crate::Wave::CURRENT, "t_floor", 12, false);
+        despair.adjust_morale(-100);
+        despair
+            .set_world_setting(crate::WorldSetting::Crafting, 0)
+            .unwrap();
+        assert_eq!(
+            despair.craft_speed(recipes, "box_fine", 1).unwrap().stop(),
+            Some(crate::crafting::CraftStop::Morale)
+        );
     }
 }

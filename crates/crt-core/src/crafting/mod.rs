@@ -674,18 +674,21 @@ pub struct CraftSpeed {
     pub traits: f32,
     /// The walking speed of the survivor: load, pain, hunger and so on.
     pub body: f32,
+    /// World option `CRAFTING_SPEED_MULT`: `9999.0` for `0` (instant),
+    /// otherwise `100.0 / setting`.
+    pub game_option: f32,
 }
 
 impl CraftSpeed {
     /// Progress in ten-thousandths of a normal move for each move.
     pub fn rate(&self) -> u32 {
-        let rate = self.ability() * self.body * 10_000.;
-        (rate.round() as u32).clamp(1, 100_000_000)
+        let rate = f64::from(self.ability()) * f64::from(self.body) * 10_000.;
+        (rate.round() as u32).max(1)
     }
 
     /// The part that BN compares with the limits below.
     fn ability(&self) -> f32 {
-        self.light * self.bench * self.morale * self.traits
+        self.light * self.bench * self.morale * self.traits * self.game_option
     }
 
     /// crafting_speed_multiplier gives up when one cause is too strong.
@@ -800,5 +803,86 @@ mod tests {
             assert_eq!(indexed, scanned, "with_quality({quality})");
         }
         assert!(data.item_definitions().next().is_some());
+    }
+
+    /// What: `CraftSpeed::rate`, `time`, and `stop` apply `game_option` without
+    /// capping workbench + instant speed or bypassing hard stop floors.
+    /// Why: BN multiplies `game_opt_multi` into `total_multi` (`src/crafting.cpp`)
+    /// before checking stop thresholds and computing crafting progress.
+    /// How: test `game_option` values for `0`, `50`, `100`, `200`, `1000` and
+    /// stop boundaries for dark, bench, and morale.
+    #[test]
+    fn craft_speed_scales_with_game_option_and_respects_stop_floors() {
+        let plain = |game_option: f32| CraftSpeed {
+            light: 1.,
+            place: WorkPlace::Hands,
+            bench: 1.,
+            morale: 1.,
+            traits: 1.,
+            body: 1.,
+            game_option,
+        };
+        for (opt, rate, moves) in [
+            (9999., 99_990_000, 1),
+            (2., 20_000, 2_400),
+            (1., 10_000, 4_800),
+            (0.5, 5_000, 9_600),
+            (0.1, 1_000, 48_000),
+        ] {
+            let s = plain(opt);
+            assert_eq!(s.rate(), rate, "opt={opt}");
+            assert_eq!(s.time(4_800), moves, "opt={opt}");
+            assert_eq!(s.stop(), None, "opt={opt}");
+        }
+        let bench_instant = CraftSpeed {
+            place: WorkPlace::Bench,
+            bench: 1.25,
+            ..plain(9999.)
+        };
+        assert_eq!(bench_instant.rate(), 124_987_500);
+        assert_eq!(bench_instant.time(540_000), 44);
+
+        // Hard floors still stop even with instant game_option.
+        assert_eq!(
+            CraftSpeed {
+                light: 0.,
+                ..plain(9999.)
+            }
+            .stop(),
+            Some(CraftStop::Dark)
+        );
+        assert_eq!(
+            CraftSpeed {
+                bench: 0.1,
+                ..plain(9999.)
+            }
+            .stop(),
+            Some(CraftStop::Bench)
+        );
+        assert_eq!(
+            CraftSpeed {
+                morale: 0.2,
+                ..plain(9999.)
+            }
+            .stop(),
+            Some(CraftStop::Morale)
+        );
+        // Combined low bench (<= 0.33) + slow game_option pushes ability <= 0.2.
+        assert_eq!(
+            CraftSpeed {
+                bench: 0.3,
+                ..plain(1.)
+            }
+            .stop(),
+            None
+        );
+        assert_eq!(
+            CraftSpeed {
+                bench: 0.3,
+                ..plain(0.1)
+            }
+            .stop(),
+            Some(CraftStop::Bench)
+        );
     }
 }
