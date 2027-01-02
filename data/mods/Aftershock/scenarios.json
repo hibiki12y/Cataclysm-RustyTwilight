@@ -26,13 +26,7 @@
     "copy-from": "lab_chal",
     "type": "scenario",
     "extend": {
-      "professions": [
-        "afs_vatgrown_bodyguard",
-        "afs_cryosleep_survivor",
-        "afs_holo_fighter",
-        "afs_mastadon_swat",
-        "afs_jackalope_courier"
-      ],
+      "professions": [ "afs_vatgrown_bodyguard", "afs_cryosleep_survivor", "afs_holo_fighter", "afs_mastadon_swat", "afs_jackalope_courier" ],
       "bionics": [ "afs_bio_wind_turbine" ]
     },
     "id": "lab_chal"

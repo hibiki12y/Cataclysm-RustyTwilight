@@ -238,10 +238,7 @@
     "vision_day": 30,
     "vision_night": 8,
     "harvest": "zombie_fur",
-    "special_attacks": [
-      { "type": "leap", "cooldown": 5, "move_cost": 120, "max_range": 4, "min_consider_range": 2 },
-      [ "scratch", 15 ]
-    ],
+    "special_attacks": [ { "type": "leap", "cooldown": 5, "move_cost": 120, "max_range": 4, "min_consider_range": 2 }, [ "scratch", 15 ] ],
     "death_drops": "afs_uplift_jackalope_drops",
     "death_function": [ "NORMAL" ],
     "flags": [

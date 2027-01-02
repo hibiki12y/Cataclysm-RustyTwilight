@@ -106,7 +106,13 @@
       { "monster": "mon_uplifted_jackalope", "freq": 15, "cost_multiplier": 4, "pack_size": [ 1, 2 ] },
       { "monster": "mon_uplifted_mastodon", "freq": 5, "cost_multiplier": 15 },
       { "monster": "mon_zombie_jackalope", "freq": 12, "cost_multiplier": 2, "pack_size": [ 1, 2 ], "starts": 500 },
-      { "monster": "mon_zombie_upliftedbear", "freq": 10, "cost_multiplier": 1, "pack_size": [ 2, 3 ], "starts": 1086 },
+      {
+        "monster": "mon_zombie_upliftedbear",
+        "freq": 10,
+        "cost_multiplier": 1,
+        "pack_size": [ 2, 3 ],
+        "starts": 1086
+      },
       { "monster": "mon_uplifted_ape_zed", "freq": 10, "cost_multiplier": 1, "pack_size": [ 2, 3 ], "starts": 1086 }
     ]
   },
