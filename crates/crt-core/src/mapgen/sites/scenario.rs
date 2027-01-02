@@ -7,38 +7,62 @@ use anyhow::{ensure, Context, Result};
 impl SiteCatalog {
     /// Match only the supported contiguous wings, using the selected OMTs
     /// and their actual elevations. Apartment layouts have several choices.
-    pub(crate) fn scenario_options(
-        &self,
+    /// In current waves (`generic = true`), unknown multi-floor start locations
+    /// (such as mod specials like Aftershock's `robot_dispatch`) fall back to
+    /// scanning non-duplicate `z != 0` site floors that also have a `z == 0`
+    /// ground floor.
+    pub(crate) fn scenario_options<'a>(
+        &'a self,
         location: &str,
         candidates: &[String],
-    ) -> Vec<(&'static str, i8)> {
-        let buildings: &[&'static str] = match location {
+        generic: bool,
+    ) -> Vec<(&'a str, i8)> {
+        let buildings: Option<&[&str]> = match location {
             "sloc_apartments_rooftop" | "sloc_apartments_house" => {
-                &["apartments_con", "apartments_con_new"]
+                Some(&["apartments_con", "apartments_con_new"])
             }
-            "sloc_convention_center_rooftop" => &["convention_center"],
-            "sloc_private_resort" => &["private_resort"],
-            "sloc_restaraunt_foodplace_break_room" => &["s_restaurant_foodplace"],
-            "sloc_oil_platform" => &["oil_platform"],
-            "nuclear_plant" => &["nuclear power plant"],
-            "sloc_mall_loading_area_roof" => &["mall"],
-            "sloc_lab_concourse_area" => &["lab_mutagen_6_level"],
-            _ => return Vec::new(),
+            "sloc_convention_center_rooftop" => Some(&["convention_center"]),
+            "sloc_private_resort" => Some(&["private_resort"]),
+            "sloc_restaraunt_foodplace_break_room" => Some(&["s_restaurant_foodplace"]),
+            "sloc_oil_platform" => Some(&["oil_platform"]),
+            "nuclear_plant" => Some(&["nuclear power plant"]),
+            "sloc_mall_loading_area_roof" => Some(&["mall"]),
+            "sloc_lab_concourse_area" => Some(&["lab_mutagen_6_level"]),
+            _ => None,
         };
         let mut options = Vec::new();
-        for &id in buildings {
-            let Some(floors) = self.plans.get(id) else {
-                continue;
-            };
-            for (&z, plan) in floors {
-                if z != 0
-                    && !plan.duplicate
-                    && plan
-                        .cells
-                        .values()
-                        .any(|section| candidates.contains(&section.map))
-                {
-                    options.push((id, z));
+        if let Some(buildings) = buildings {
+            for &id in buildings {
+                let Some(floors) = self.plans.get(id) else {
+                    continue;
+                };
+                for (&z, plan) in floors {
+                    if z != 0
+                        && !plan.duplicate
+                        && plan
+                            .cells
+                            .values()
+                            .any(|section| candidates.contains(&section.map))
+                    {
+                        options.push((id, z));
+                    }
+                }
+            }
+        } else if generic {
+            for (id, floors) in &self.plans {
+                if !floors.contains_key(&0) {
+                    continue;
+                }
+                for (&z, plan) in floors {
+                    if z != 0
+                        && !plan.duplicate
+                        && plan
+                            .cells
+                            .values()
+                            .any(|section| candidates.contains(&section.map))
+                    {
+                        options.push((id.as_str(), z));
+                    }
                 }
             }
         }
@@ -101,5 +125,49 @@ impl SiteCatalog {
             }
         }
         plan.assemble(data, maps, id, z, seed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mapgen::sites::Part;
+    use std::collections::BTreeMap;
+
+    /// Unknown multi-floor start locations (such as Aftershock's `sloc_robot_dispatch`)
+    /// resolve to matching `z != 0` plans with a ground floor when `generic` is enabled,
+    /// while legacy callers (`generic = false`) preserve empty fallback behavior.
+    #[test]
+    fn scenario_options_scans_generic_multifloor_sites_when_enabled() {
+        let mut ground = Plan::default();
+        ground.cells.insert(
+            (0, 0),
+            Part {
+                map: "robot_dispatch_first".into(),
+                facing: 0,
+            },
+        );
+        let mut upper = Plan::default();
+        upper.cells.insert(
+            (0, 0),
+            Part {
+                map: "robot_dispatch_second".into(),
+                facing: 0,
+            },
+        );
+        let mut floors = BTreeMap::new();
+        floors.insert(0, ground);
+        floors.insert(1, upper);
+        let mut catalog = SiteCatalog::default();
+        catalog.plans.insert("robot_dispatch".into(), floors);
+
+        let candidates = vec!["robot_dispatch_second".to_owned()];
+        assert!(catalog
+            .scenario_options("sloc_robot_dispatch", &candidates, false)
+            .is_empty());
+        assert_eq!(
+            catalog.scenario_options("sloc_robot_dispatch", &candidates, true),
+            vec![("robot_dispatch", 1)]
+        );
     }
 }

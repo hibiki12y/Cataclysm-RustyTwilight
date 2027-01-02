@@ -214,7 +214,11 @@ impl<'a> BuildingStart<'a> {
         {
             return None;
         }
-        let options = sites.scenario_options(location, candidates);
+        let options = sites.scenario_options(
+            location,
+            candidates,
+            world.in_wave(crate::world::gates::W_SCENARIO_MULTIFLOOR_START),
+        );
         if options.is_empty() {
             return None;
         }
